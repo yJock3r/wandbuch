@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wandbuch</title>
+<meta name="claude:search" content="Wandbuch ist eine Boulder-App für eine private Kletterwand. Man tippt Griffe auf einem Wandfoto an, um Boulder mit Start-, Griff-, Tritt- und Top-Markierungen zu erstellen; der Rest der Wand wird ausgegraut. Durchstiege werden mit einem Stempel eingetragen und ergeben ein Punkte-Leaderboard, ähnlich einem Moonboard- oder Kilterboard-Logbuch.">
+<meta name="theme-color" content="#16171a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Wandbuch">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&display=swap" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <h1 id="brand">Wandbuch</h1>
+    <button id="meBtn" class="me" aria-label="Wer klettert gerade?"></button>
+  </header>
+
+  <main id="view"></main>
+
+  <nav id="tabs">
+    <button data-tab="boulders" class="on"><svg viewBox="0 0 24 24"><path d="M4 20 9 6l4 8 3-5 4 11z"/></svg>Boulder</button>
+    <button data-tab="board"><svg viewBox="0 0 24 24"><path d="M5 20V11h4v9M10 20V5h4v15M15 20v-6h4v6"/></svg>Rangliste</button>
+    <button data-tab="crew"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.6c2.6 0 4.4 1.6 5 4.6"/></svg>Crew</button>
+  </nav>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+<input type="file" id="filePick" accept="image/*" hidden>
+<input type="file" id="jsonPick" accept="application/json,.json" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1027 @@
+/* Wandbuch – Boulder auf der eigenen Wand. Alles lokal (IndexedDB), kein Login. */
+'use strict';
+{
+// ---------- Konstanten ----------
+const GRADES = {
+  warmup:  { label: 'Warm-Up', pts: 1 },
+  solid:   { label: 'Solid',   pts: 3 },
+  project: { label: 'Project', pts: 10 },
+};
+const HOLD = {
+  start: { label: 'Start', color: '#2fd05a' },
+  hand:  { label: 'Griff', color: '#ffffff' },
+  foot:  { label: 'Tritt', color: '#b45cff' },
+  top:   { label: 'Top',   color: '#ff3b3b' },
+};
+const RULES = ['Feet follow hands', 'Nur lila Tritte', 'Kein Kickboard', 'Tritte frei', 'Sitzstart'];
+const COLORS = ['#ff5a36', '#f2a33a', '#ffd43b', '#3fbf7f', '#38c5d6', '#4d8dff', '#9b6bff', '#ff6fb5', '#d9d6cf'];
+const EMOJIS = ['', '🦎', '🐒', '🦊', '🐻', '🐼', '🦉', '🐙', '🦖', '🐐', '🦅', '🐸', '🔥', '⚡', '🌵', '🍕', '🧗'];
+
+// ---------- Hilfen ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const fmtDate = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ---------- Speicher (IndexedDB, Fallback: Speicher im Tab) ----------
+const mem = {};
+let idb = null;
+function openDB() {
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open('wandbuch', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+}
+function kvGet(k) {
+  if (!idb) return Promise.resolve(mem[k]);
+  return new Promise(res => {
+    try { const q = idb.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(mem[k]); }
+    catch (e) { res(mem[k]); }
+  });
+}
+function kvSet(k, v) {
+  mem[k] = v;
+  if (!idb) return Promise.resolve();
+  return new Promise(res => {
+    try { const tx = idb.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = res; }
+    catch (e) { res(); }
+  });
+}
+
+// ---------- Zustand ----------
+const S = { wall: null, boulders: [], users: [], sends: [], me: null };
+const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends });
+const saveMe = () => kvSet('me', S.me);
+const user = id => S.users.find(u => u.id === id);
+const boulder = id => S.boulders.find(b => b.id === id);
+const sendOf = (uid_, bid) => S.sends.find(s => s.userId === uid_ && s.boulderId === bid);
+const sendsFor = bid => S.sends.filter(s => s.boulderId === bid).sort((a, b) => a.date - b.date);
+
+// ---------- Wandbild ----------
+const W = { img: null, gray: null, w: 0, h: 0 };
+function loadImage(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+async function setWallImage(dataUrl) {
+  const img = await loadImage(dataUrl);
+  W.img = img; W.w = img.naturalWidth; W.h = img.naturalHeight;
+  // Graue, abgedunkelte Version einmal berechnen (Safari kann keinen ctx.filter)
+  const c = document.createElement('canvas'); c.width = W.w; c.height = W.h;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, W.w, W.h), p = d.data;
+  for (let i = 0; i < p.length; i += 4) {
+    const v = (p[i] * .299 + p[i + 1] * .587 + p[i + 2] * .114) * .55 + 20;
+    p[i] = p[i + 1] = p[i + 2] = v;
+  }
+  x.putImageData(d, 0, 0);
+  W.gray = c;
+  buildAnalysis(img);
+  samSetWall();
+}
+// ---------- Griff-Erkennung: Antippen -> Form des Griffs anhand der Farbe ----------
+// Arbeitet in voller Bildauflösung, aber nur im Ausschnitt um die Tippstelle.
+const A = { w: 0, h: 0, px: null };
+const LIN = new Float32Array(256).map((_, v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+function buildAnalysis(img) {
+  const w = img.naturalWidth, h = img.naturalHeight, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  Object.assign(A, { w, h, px: x.getImageData(0, 0, w, h).data });
+}
+function labWindow(x0, y0, bw, bh) {
+  const lab = new Float32Array(bw * bh * 3), p = A.px;
+  const f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    const i = ((y + y0) * A.w + x + x0) * 4, j = (y * bw + x) * 3;
+    const r = LIN[p[i]], g = LIN[p[i + 1]], b = LIN[p[i + 2]];
+    const X = f((r * .4124 + g * .3576 + b * .1805) / .95047), Y = f(r * .2126 + g * .7152 + b * .0722), Z = f((r * .0193 + g * .1192 + b * .9505) / 1.08883);
+    lab[j] = 116 * Y - 16; lab[j + 1] = 500 * (X - Y); lab[j + 2] = 200 * (Y - Z);
+  }
+  return lab;
+}
+// Wächst von si aus über ähnliche Pixel. Bricht ab, sobald der Rand des Ausschnitts erreicht ist.
+function growRegion(lab, bw, bh, si, T, lw, maxCount) {
+  const mask = new Uint8Array(bw * bh), q = new Int32Array(bw * bh);
+  const sx = si % bw, sy = (si / bw) | 0;
+  let mL = 0, ma = 0, mb = 0, n = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const j = (clamp(sy + dy, 0, bh - 1) * bw + clamp(sx + dx, 0, bw - 1)) * 3;
+    mL += lab[j]; ma += lab[j + 1]; mb += lab[j + 2]; n++;
+  }
+  const sL = mL / n, sa = ma / n, sb = mb / n; mL = sL; ma = sa; mb = sb; n = 1;
+  const d = (j, L, a, b) => Math.sqrt(((lab[j] - L) * lw) ** 2 + (lab[j + 1] - a) ** 2 + (lab[j + 2] - b) ** 2);
+  const step = Math.max(6, T * .55), T2 = T * 1.6;
+  let head = 0, tail = 0; mask[si] = 1; q[tail++] = si;
+  while (head < tail) {
+    const i = q[head++], x = i % bw, y = (i / bw) | 0, ji = i * 3;
+    if (x === 0 || y === 0 || x === bw - 1 || y === bh - 1 || tail > maxCount) return { touches: true };
+    for (const ni of [i - 1, i + 1, i - bw, i + bw]) {
+      if (mask[ni]) continue;
+      const j = ni * 3;
+      if (d(j, mL, ma, mb) < T && d(j, sL, sa, sb) < T2 && d(j, lab[ji], lab[ji + 1], lab[ji + 2]) < step) {
+        mask[ni] = 1; q[tail++] = ni; n++;
+        mL += (lab[j] - mL) / n; ma += (lab[j + 1] - ma) / n; mb += (lab[j + 2] - mb) / n;
+      }
+    }
+  }
+  return { touches: false, mask, count: tail };
+}
+// Für einen Startpunkt: Schwellen von eng nach weit. Ein echter Griff bleibt über mehrere
+// Schwellen gleich groß (Plateau), bevor er in die Wand ausläuft.
+const TS = [5, 7, 9, 11, 14, 17, 21, 26, 32, 40];
+function analyzeSeed(lab, bw, bh, si, maxCount) {
+  const j = si * 3, chroma = Math.hypot(lab[j + 1], lab[j + 2]);
+  const lw = chroma < 12 ? 1 : .5; // graue/schwarze Griffe: Helligkeit zählt voll
+  const lv = [];
+  for (const T of TS) { const r = growRegion(lab, bw, bh, si, T, lw, maxCount); if (r.touches) break; lv.push(r); }
+  if (!lv.length) return null;
+  // längstes Plateau suchen (benachbarte Flächen < 1.35x)
+  let best = { len: 1, end: 0 }, len = 1;
+  for (let i = 1; i < lv.length; i++) {
+    len = lv[i].count / lv[i - 1].count < 1.35 ? len + 1 : 1;
+    if (len >= best.len) best = { len, end: i };
+  }
+  const r = lv[best.end];
+  if (r.count < 6) return null;
+  return { mask: r.mask, count: r.count, plateau: best.len, si };
+}
+// ix, iy in Bildpixeln; tol = Fingerungenauigkeit in Bildpixeln
+function detectHold(ix, iy, tol = 10) {
+  if (!A.px) return null;
+  const R = Math.round(Math.max(A.w, A.h) * .1);
+  const cx = clamp(Math.round(ix), 0, A.w - 1), cy = clamp(Math.round(iy), 0, A.h - 1);
+  const x0 = Math.max(0, cx - R), y0 = Math.max(0, cy - R), x1 = Math.min(A.w - 1, cx + R), y1 = Math.min(A.h - 1, cy + R);
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, lab = labWindow(x0, y0, bw, bh);
+  // Startpunkte: Tippstelle und zwei Ringe drumherum (für kleine Griffe neben dem Finger)
+  const seeds = [[0, 0]];
+  for (const f of [.5, 1]) for (let a = 0; a < 8; a++) seeds.push([Math.cos(a * Math.PI / 4) * tol * f, Math.sin(a * Math.PI / 4) * tol * f]);
+  const seen = new Uint8Array(bw * bh), area = bw * bh, ci = (cy - y0) * bw + (cx - x0);
+  const finger = Math.PI * tol * tol, minHold = (Math.max(A.w, A.h) * .006) ** 2, maxHold = Math.PI * (Math.max(A.w, A.h) * .06) ** 2;
+  let best = null;
+  for (const [dx, dy] of seeds) {
+    const sx = Math.round(cx + dx) - x0, sy = Math.round(cy + dy) - y0;
+    if (sx < 1 || sy < 1 || sx >= bw - 1 || sy >= bh - 1) continue;
+    const si = sy * bw + sx; if (seen[si]) continue;
+    const c = analyzeSeed(lab, bw, bh, si, maxHold);
+    if (!c) continue;
+    const filled = fillHoles(c.mask, bw, bh);
+    for (let i = 0; i < area; i++) if (filled[i]) seen[i] = 1;
+    // Bewertung: umschließt die Tippstelle? ungefähr Griffgröße (Fingerkuppe als Maßstab)? stabil?
+    const dist = filled[ci] ? 0 : Math.hypot(dx, dy) / Math.max(tol, 1);
+    const sz = Math.log2(c.count / finger);
+    c.score = -(sz < 0 ? -2 * sz : sz) - (c.count < minHold ? 8 : 0) - dist * 4 + Math.min(c.plateau, 4) * 1.5;
+    if (!best || c.score > best.score) best = c;
+  }
+  if (!best) return null;
+  const rc = clamp(Math.round(Math.sqrt(best.count) * .14), 1, 8);
+  let m = fillHoles(morph(morph(best.mask, bw, bh, rc, true), bw, bh, rc, false), bw, bh);
+  if (best.count > 150) { const o = morph(morph(m, bw, bh, 1, false), bw, bh, 1, true); o[best.si] = 1; m = o; }
+  m = keepComponent(m, bw, bh, best.si);
+  let pts = traceContour(m, bw, bh);
+  if (pts.length < 4) return null;
+  pts = smoothOutline(pts, best.count);
+  if (pts.length < 4) return null;
+  return pts.map(([x, y]) => [+((x + x0 + .5) / A.w).toFixed(5), +((y + y0 + .5) / A.h).toFixed(5)]);
+}
+
+function morph(mask, bw, bh, r, grow) { // Dilatation (grow) oder Erosion, quadratisch
+  const out = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    let v = grow ? 0 : 1;
+    for (let dy = -r; dy <= r && v === (grow ? 0 : 1); dy++) for (let dx = -r; dx <= r; dx++) {
+      const X = x + dx, Y = y + dy, m = X < 0 || Y < 0 || X >= bw || Y >= bh ? 0 : mask[Y * bw + X];
+      if (grow && m) { v = 1; break; } if (!grow && !m) { v = 0; break; }
+    }
+    out[y * bw + x] = v;
+  }
+  return out;
+}
+function fillHoles(mask, bw, bh) {
+  const out = new Uint8Array(bw * bh).fill(1), q = [];
+  const push = i => { if (!mask[i] && out[i]) { out[i] = 0; q.push(i); } };
+  for (let x = 0; x < bw; x++) { push(x); push((bh - 1) * bw + x); }
+  for (let y = 0; y < bh; y++) { push(y * bw); push(y * bw + bw - 1); }
+  while (q.length) {
+    const i = q.pop(), x = i % bw, y = (i / bw) | 0;
+    if (x > 0) push(i - 1); if (x < bw - 1) push(i + 1); if (y > 0) push(i - bw); if (y < bh - 1) push(i + bw);
+  }
+  return out;
+}
+function keepComponent(mask, bw, bh, si) {
+  const out = new Uint8Array(bw * bh); if (!mask[si]) return out;
+  const q = [si]; out[si] = 1;
+  while (q.length) {
+    const i = q.pop(), x = i % bw, y = (i / bw) | 0;
+    for (const j of [x > 0 ? i - 1 : -1, x < bw - 1 ? i + 1 : -1, y > 0 ? i - bw : -1, y < bh - 1 ? i + bw : -1])
+      if (j >= 0 && mask[j] && !out[j]) { out[j] = 1; q.push(j); }
+  }
+  return out;
+}
+// Umriss verfolgen (Moore-Nachbarschaft), Ergebnis: Punkte im Ausschnitt
+function traceContour(mask, bw, bh) {
+  const at = (x, y) => x >= 0 && y >= 0 && x < bw && y < bh && mask[y * bw + x];
+  let s = -1; for (let i = 0; i < mask.length; i++) if (mask[i]) { s = i; break; }
+  if (s < 0) return [];
+  const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+  const sx = s % bw, sy = (s / bw) | 0, pts = [[sx, sy]];
+  let x = sx, y = sy, d = 4, guard = 0;
+  while (guard++ < 40000) {
+    let found = false;
+    for (let k = 0; k < 8; k++) {
+      const dd = (d + k) % 8, nx = x + D[dd][0], ny = y + D[dd][1];
+      if (at(nx, ny)) { x = nx; y = ny; d = (dd + (dd % 2 ? 5 : 6)) % 8; found = true; break; }
+    }
+    if (!found || (x === sx && y === sy)) break;
+    pts.push([x, y]);
+  }
+  return pts;
+}
+// Pixel-Umriss -> glatte Kurve: Gauß-Glättung entlang der Kontur, dann auf die echte Kante
+// (Pixelrand = +0,5 px nach außen) schieben und ausdünnen.
+function smoothOutline(pts, count) {
+  const n = pts.length, sig = clamp(Math.sqrt(count) / 14, 1, 2.6), r = Math.ceil(sig * 2.5);
+  const wts = []; for (let k = -r; k <= r; k++) wts.push(Math.exp(-(k * k) / (2 * sig * sig)));
+  const sm = pts.map((_, i) => {
+    let x = 0, y = 0, ws = 0;
+    for (let k = -r; k <= r; k++) { const p = pts[(i + k + n) % n], w = wts[k + r]; x += p[0] * w; y += p[1] * w; ws += w; }
+    return [x / ws, y / ws];
+  });
+  let area = 0; for (let i = 0; i < n; i++) { const a = sm[i], b = sm[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+  const sgn = area > 0 ? 1 : -1, off = .5 + sig * .15; // Glättung schrumpft minimal -> ausgleichen
+  const out = sm.map((p, i) => {
+    const a = sm[(i - 2 + n) % n], b = sm[(i + 2) % n], tx = b[0] - a[0], ty = b[1] - a[1], L = Math.hypot(tx, ty) || 1;
+    return [p[0] - sgn * ty / L * off, p[1] + sgn * tx / L * off];
+  });
+  // geschlossene Kurve: am weitesten entfernten Punkt teilen, beide Hälften vereinfachen
+  let m = 0, md = 0; out.forEach((p, i) => { const d = Math.hypot(p[0] - out[0][0], p[1] - out[0][1]); if (d > md) { md = d; m = i; } });
+  return [...douglasPeucker(out.slice(0, m + 1), .25).slice(0, -1), ...douglasPeucker([...out.slice(m), out[0]], .25).slice(0, -1)];
+}
+function douglasPeucker(pts, eps) {
+  if (pts.length < 4) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const st = [[0, pts.length - 1]];
+  while (st.length) {
+    const [a, b] = st.pop(); let md = 0, mi = -1;
+    const [ax, ay] = pts[a], [bx, by] = pts[b], L = Math.hypot(bx - ax, by - ay) || 1;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((bx - ax) * (ay - pts[i][1]) - (ax - pts[i][0]) * (by - ay)) / L; if (d > md) { md = d; mi = i; } }
+    if (md > eps) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+// ---------- KI-Erkennung (MobileSAM im Hintergrund-Thread) ----------
+// Die Wand wird in überlappende Kacheln (Seitenverhältnis 1024:682) zerlegt. Jede Kachel wird einmal
+// analysiert und auf dem Gerät gespeichert; danach dauert eine Erkennung nur Sekundenbruchteile.
+const SAM = { w: null, d: null, ok: false, failed: false, seq: 0, calls: new Map(), tiles: [], done: new Set(), queue: [], running: false, wallKey: '', onProgress: null };
+const KTW = 1024, KTH = 682;
+// Zwei Threads: SAM.w analysiert Kacheln (langsam), SAM.d erkennt Griffe (schnell, nie blockiert)
+function samCall(type, data = {}, transfer = [], wk = SAM.w) {
+  return new Promise((res, rej) => {
+    const id = ++SAM.seq; SAM.calls.set(id, { res, rej });
+    wk.postMessage({ id, type, ...data }, transfer);
+  });
+}
+function samStart() { return SAM.startP || (SAM.startP = samBoot()); }
+async function samBoot() {
+  try {
+    if (!window.Worker || typeof WebAssembly !== 'object') throw new Error('no wasm');
+    const mk = role => {
+      const wk = new Worker('sam-worker.js?role=' + role);
+      wk.onmessage = e => { const c = SAM.calls.get(e.data.id); if (!c) return; SAM.calls.delete(e.data.id); e.data.ok ? c.res(e.data.result) : c.rej(new Error(e.data.error)); };
+      wk.onerror = () => { SAM.failed = true; SAM.ok = false; SAM.calls.forEach(c => c.rej(new Error('worker'))); SAM.calls.clear(); };
+      return wk;
+    };
+    SAM.w = mk('enc'); SAM.d = mk('dec');
+    await Promise.all([samCall('init'), samCall('init', {}, [], SAM.d)]);
+    SAM.ok = true;
+    samSetWall();
+  } catch (e) { SAM.failed = true; SAM.ok = false; console.warn('KI-Erkennung nicht verfügbar', e); }
+}
+function samSetWall() {
+  if (!SAM.ok || !W.img) return;
+  SAM.wallKey = String(S.wall?.updated || 'w');
+  const M = Math.max(W.w, W.h), tw = Math.round(Math.min(W.w, M * .5)), th = Math.round(tw * KTH / KTW);
+  const pos = (L, t) => { if (L <= t) return [0]; const n = Math.ceil((L - t) / (t / 2)); return [...Array(n + 1)].map((_, i) => Math.round(i * (L - t) / n)); };
+  SAM.tiles = [];
+  for (const y of pos(W.h, th)) for (const x of pos(W.w, tw)) SAM.tiles.push({ x, y, w: tw, h: th, s: KTW / tw, key: `${SAM.wallKey}|${x},${y},${tw}` });
+  SAM.done = new Set(); SAM.queue = [];
+  samCall('clear', { prefix: SAM.wallKey + '|' }).catch(() => {});
+  samCall('have', { keys: SAM.tiles.map(t => t.key) }).then(k => { k.forEach(x => SAM.done.add(x)); SAM.onProgress?.(); }).catch(() => {});
+}
+function samTileFor(ix, iy) {
+  let best = null, bm = -Infinity;
+  for (const t of SAM.tiles) { const m = Math.min(ix - t.x, t.x + t.w - ix, iy - t.y, t.y + t.h - iy); if (m > bm) { bm = m; best = t; } }
+  return best;
+}
+function samPixels(t) {
+  const c = document.createElement('canvas'); c.width = KTW; c.height = KTH;
+  const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, KTW, KTH); x.imageSmoothingQuality = 'high';
+  x.drawImage(W.img, t.x, t.y, t.w, t.h, 0, 0, KTW, KTH);
+  return x.getImageData(0, 0, KTW, KTH).data.buffer;
+}
+// Warteschlange: angetippte Kacheln zuerst, der Rest der Wand im Hintergrund
+function samEnsure(t, urgent) {
+  if (SAM.done.has(t.key)) return Promise.resolve();
+  let job = SAM.queue.find(j => j.t === t) || (SAM.cur?.t === t ? SAM.cur : null);
+  if (!job) { job = { t }; job.p = new Promise((res, rej) => { job.res = res; job.rej = rej; }); SAM.queue.push(job); }
+  if (urgent) job.urgent = true;
+  if (urgent && SAM.cur !== job) { SAM.queue = [job, ...SAM.queue.filter(j => j !== job)]; }
+  samPump();
+  return job.p;
+}
+async function samPump() {
+  if (SAM.running) return; SAM.running = true;
+  while (SAM.queue.length && SAM.ok) {
+    const job = SAM.cur = SAM.queue.shift(), key = SAM.wallKey;
+    try {
+      const buf = samPixels(job.t);
+      await samCall('encode', { key: job.t.key, rgba: buf }, [buf]);
+      if (key === SAM.wallKey) SAM.done.add(job.t.key);
+      job.res();
+    } catch (e) { job.rej(e); }
+    SAM.cur = null; SAM.onProgress?.();
+  }
+  SAM.running = false;
+}
+function samPrefetch() { if (SAM.ok) SAM.tiles.forEach(t => samEnsure(t, false).catch(() => {})); }
+const samProgress = () => ({ done: SAM.tiles.filter(t => SAM.done.has(t.key)).length, all: SAM.tiles.length });
+
+// Tippstelle (Bildpixel) -> Umriss (normierte Punkte) oder null
+async function samDetect(ix, iy) {
+  if (!SAM.ok) { await samStart(); if (!SAM.ok) return null; }
+  const t = samTileFor(ix, iy); if (!t) return null;
+  await samEnsure(t, true);
+  const mx = Math.round((ix - t.x) * t.s), my = Math.round((iy - t.y) * t.s);
+  const dec = async (x, y) => (await samCall('decode', { key: t.key, x, y }, [], SAM.d)).mask;
+  const m1 = await dec(mx, my), c1 = maskComponent(m1, mx, my);
+  if (!c1) return null;
+  // Winzig (z. B. Schraubloch oder Fleck mitten im Griff)? Dann fragen, was drumherum ist.
+  const M = Math.max(W.w, W.h) * t.s;
+  if (c1.n < (M * .008) ** 2) {
+    let ex = -1, ey = -1, best = 1e9;
+    for (let a = 0; a < 16; a++) {
+      const dx = Math.cos(a * Math.PI / 8), dy = Math.sin(a * Math.PI / 8);
+      for (let r = 1; r < 80; r++) {
+        const x = Math.round(mx + dx * r), y = Math.round(my + dy * r);
+        if (x < 0 || y < 0 || x >= KTW || y >= KTH) break;
+        if (!c1.comp[y * KTW + x]) { const rr = r + 3; if (rr < best) { best = rr; ex = Math.round(mx + dx * rr); ey = Math.round(my + dy * rr); } break; }
+      }
+    }
+    if (ex >= 0 && ex < KTW && ey >= 0 && ey < KTH) {
+      const c2 = maskComponent(await dec(ex, ey), ex, ey);
+      if (c2 && holdOk(c2, t) && c2.n > c1.n * 3) {
+        const f2 = fillHoles(c2.crop, c2.bw, c2.bh), lx = mx - c2.x0 + 1, ly = my - c2.y0 + 1;
+        if (lx >= 0 && ly >= 0 && lx < c2.bw && ly < c2.bh && f2[ly * c2.bw + lx]) return compToHold(c2, t);
+      }
+    }
+  }
+  return holdOk(c1, t) ? compToHold(c1, t) : null;
+}
+// Zusammenhängende Maskenfläche an (sx, sy) (oder nächstgelegenes Maskenpixel)
+function maskComponent(mask, sx, sy) {
+  const w = KTW, h = KTH;
+  let si = -1;
+  for (let r = 0; r <= 8 && si < 0; r++) for (let dy = -r; dy <= r && si < 0; dy++) for (let dx = -r; dx <= r; dx++) {
+    const x = sx + dx, y = sy + dy; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    if (mask[y * w + x]) { si = y * w + x; break; }
+  }
+  if (si < 0) return null;
+  const comp = new Uint8Array(w * h), q = [si]; comp[si] = 1;
+  let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0, touches = false;
+  while (q.length) {
+    const i = q.pop(), x = i % w, y = (i / w) | 0; n++;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touches = true;
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1])
+      if (j >= 0 && mask[j] && !comp[j]) { comp[j] = 1; q.push(j); }
+  }
+  const bw = x1 - x0 + 3, bh = y1 - y0 + 3, crop = new Uint8Array(bw * bh);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (comp[y * w + x]) crop[(y - y0 + 1) * bw + (x - x0 + 1)] = 1;
+  return { comp, crop, n, x0, y0, bw, bh, touches };
+}
+function holdOk(c, t) { // keine Wandfläche, kein Volumen
+  const maxHold = Math.PI * (Math.max(W.w, W.h) * .06 * t.s) ** 2;
+  return c.n >= 6 && c.n <= maxHold && !(c.touches && c.n > maxHold * .3);
+}
+function compToHold(c, t) {
+  const filled = fillHoles(c.crop, c.bw, c.bh);
+  let pts = traceContour(filled, c.bw, c.bh);
+  if (pts.length < 4) return null;
+  pts = smoothOutline(pts, c.n);
+  if (pts.length < 4) return null;
+  return pts.map(([x, y]) => [
+    +clamp((t.x + (x + c.x0 - 1 + .5) / t.s) / W.w, 0, 1).toFixed(5),
+    +clamp((t.y + (y + c.y0 - 1 + .5) / t.s) / W.h, 0, 1).toFixed(5)]);
+}
+
+async function fileToWallData(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const max = 2400, s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .86);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// ---------- Griff-Formen ----------
+function holdPath(h) {
+  const p = h.pts.map(([x, y]) => [x * W.w, y * W.h]), n = p.length, path = new Path2D();
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const m = mid(p[n - 1], p[0]); path.moveTo(m[0], m[1]);
+  for (let i = 0; i < n; i++) { const q = mid(p[i], p[(i + 1) % n]); path.quadraticCurveTo(p[i][0], p[i][1], q[0], q[1]); }
+  path.closePath();
+  return path;
+}
+function circleHold(type, ix, iy, rFrac) {
+  const r = rFrac * Math.max(W.w, W.h), pts = [];
+  for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2; pts.push([(ix + Math.cos(a) * r * 1.15) / W.w, (iy + Math.sin(a) * r * .9) / W.h]); }
+  return { type, pts };
+}
+function simplify(pts, minDist) {
+  const out = [pts[0]];
+  for (const p of pts) { const l = out[out.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) >= minDist) out.push(p); }
+  return out;
+}
+
+// Zeichnet die Wand mit Griffen in Bildkoordinaten. k = Bildpixel -> CSS-Pixel
+function drawWall(ctx, holds, { gray = true, k = 1, sel = -1, lasso = null, lassoType = 'hand' } = {}) {
+  if (!W.img) return;
+  ctx.drawImage(gray ? W.gray : W.img, 0, 0);
+  const paths = holds.map(holdPath);
+  if (gray) paths.forEach(p => { ctx.save(); ctx.clip(p); ctx.drawImage(W.img, 0, 0); ctx.restore(); });
+  const lw = 3 / k;
+  ctx.lineJoin = 'round';
+  holds.forEach((h, i) => {
+    // Rahmen nur außerhalb des Griffs zeichnen, damit er nichts vom Griff verdeckt
+    const outside = new Path2D(); outside.rect(-1e5, -1e5, 2e5, 2e5); outside.addPath(paths[i]);
+    ctx.save(); ctx.clip(outside, 'evenodd');
+    ctx.lineWidth = lw * 3.6; ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.stroke(paths[i]);
+    if (h._p) ctx.setLineDash([5 / k, 4 / k]);
+    ctx.lineWidth = lw * 2; ctx.strokeStyle = HOLD[h.type].color; ctx.stroke(paths[i]);
+    ctx.restore();
+    if (i === sel) {
+      ctx.save(); ctx.setLineDash([6 / k, 5 / k]); ctx.lineWidth = lw * .8; ctx.strokeStyle = '#ffd43b';
+      ctx.stroke(paths[i]); ctx.restore();
+    }
+  });
+  if (lasso && lasso.length > 1) {
+    ctx.beginPath(); ctx.moveTo(lasso[0][0], lasso[0][1]);
+    lasso.forEach(p => ctx.lineTo(p[0], p[1]));
+    ctx.lineWidth = lw; ctx.strokeStyle = HOLD[lassoType].color; ctx.setLineDash([8 / k, 6 / k]); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+function makeThumb(holds) {
+  const tw = 560, k = tw / W.w, c = document.createElement('canvas');
+  c.width = tw; c.height = Math.round(W.h * k);
+  const x = c.getContext('2d'); x.scale(k, k);
+  drawWall(x, holds, { gray: true, k: k * 1.4 });
+  return c.toDataURL('image/jpeg', .78);
+}
+
+// ---------- Zoombare Wand-Ansicht ----------
+class WallView {
+  constructor(canvas, opts = {}) {
+    this.c = canvas; this.ctx = canvas.getContext('2d');
+    this.edit = !!opts.edit; this.gray = opts.gray ?? true;
+    this.holds = opts.holds || []; this.sel = -1; this.lasso = null; this.lassoType = 'hand';
+    this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
+    this.k = 1; this.ox = 0; this.oy = 0; this.fitted = false;
+    this.ptrs = new Map(); this.g = null; this.pinch = null;
+    this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
+    const on = (e, f, o) => canvas.addEventListener(e, f, o);
+    on('pointerdown', e => this.down(e)); on('pointermove', e => this.move(e));
+    on('pointerup', e => this.up(e)); on('pointercancel', e => this.up(e, true));
+    on('wheel', e => { e.preventDefault(); const r = this.c.getBoundingClientRect(); this.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * .0015)); }, { passive: false });
+    on('contextmenu', e => e.preventDefault());
+    on('dblclick', e => { if (this.edit) return; const r = this.c.getBoundingClientRect(); this.zoomAt(e.clientX - r.left, e.clientY - r.top, this.k > this.base * 1.2 ? 0.01 : 2.5); });
+  }
+  destroy() { this.ro.disconnect(); }
+  get base() { return Math.min(this.cw / W.w, this.ch / W.h); }
+  resize() {
+    const r = this.c.getBoundingClientRect(); if (!r.width || !r.height) return;
+    this.cw = r.width; this.ch = r.height; this.dpr = window.devicePixelRatio || 1;
+    this.c.width = Math.round(r.width * this.dpr); this.c.height = Math.round(r.height * this.dpr);
+    if (!this.fitted || this.k <= this.base * 1.001) this.fit(); else { this.clampPan(); this.draw(); }
+  }
+  fit() { this.k = this.base; this.fitted = true; this.clampPan(); this.draw(); }
+  clampPan() {
+    const iw = W.w * this.k, ih = W.h * this.k;
+    this.ox = iw <= this.cw ? (this.cw - iw) / 2 : clamp(this.ox, this.cw - iw, 0);
+    this.oy = ih <= this.ch ? (this.ch - ih) / 2 : clamp(this.oy, this.ch - ih, 0);
+  }
+  zoomAt(sx, sy, f) {
+    const nk = clamp(this.k * f, this.base, this.base * 10), ix = (sx - this.ox) / this.k, iy = (sy - this.oy) / this.k;
+    this.k = nk; this.ox = sx - ix * nk; this.oy = sy - iy * nk; this.clampPan(); this.draw();
+  }
+  toImg(sx, sy) { return [(sx - this.ox) / this.k, (sy - this.oy) / this.k]; }
+  local(e) { const r = this.c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  draw() {
+    if (!this.cw) return;
+    const x = this.ctx; x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#0c0c0d'; x.fillRect(0, 0, this.c.width, this.c.height);
+    x.setTransform(this.k * this.dpr, 0, 0, this.k * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
+    x.imageSmoothingQuality = 'high';
+    drawWall(x, this.holds, { gray: this.gray, k: this.k, sel: this.sel, lasso: this.lasso, lassoType: this.lassoType });
+  }
+  down(e) {
+    this.c.setPointerCapture?.(e.pointerId);
+    const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    if (this.ptrs.size === 1) {
+      const panBtn = e.pointerType === 'mouse' && e.button !== 0;
+      this.g = { sx: p.x, sy: p.y, t: Date.now(), moved: false, ox: this.ox, oy: this.oy, pan: !this.edit || !this.drawMode || panBtn };
+      this.lasso = null;
+    } else if (this.ptrs.size === 2) {
+      this.g = null; this.lasso = null;
+      const [a, b] = [...this.ptrs.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, k: this.k, ox: this.ox, oy: this.oy };
+      this.draw();
+    }
+  }
+  move(e) {
+    if (!this.ptrs.has(e.pointerId)) return;
+    const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    if (this.pinch && this.ptrs.size >= 2) {
+      const [a, b] = [...this.ptrs.values()], P = this.pinch;
+      const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const nk = clamp(P.k * d / P.d, this.base, this.base * 10);
+      const ix = (P.mx - P.ox) / P.k, iy = (P.my - P.oy) / P.k;
+      this.k = nk; this.ox = mx - ix * nk; this.oy = my - iy * nk; this.clampPan(); this.draw();
+      return;
+    }
+    const g = this.g; if (!g) return;
+    if (!g.moved && Math.hypot(p.x - g.sx, p.y - g.sy) > 7) {
+      g.moved = true;
+      if (!g.pan) this.lasso = [this.toImg(g.sx, g.sy)];
+    }
+    if (!g.moved) return;
+    if (g.pan) { this.ox = g.ox + p.x - g.sx; this.oy = g.oy + p.y - g.sy; this.clampPan(); this.draw(); }
+    else { this.lasso.push(this.toImg(p.x, p.y)); this.draw(); }
+  }
+  up(e, cancel) {
+    if (!this.ptrs.has(e.pointerId)) return;
+    this.ptrs.delete(e.pointerId);
+    if (this.ptrs.size < 2) this.pinch = null;
+    const g = this.g;
+    if (this.ptrs.size === 0 && g && !cancel) {
+      if (!g.moved && Date.now() - g.t < 600) { const [ix, iy] = this.toImg(g.sx, g.sy); this.onTap(ix, iy); }
+      else if (!g.pan && this.lasso) {
+        const pts = simplify(this.lasso, 4 / this.k);
+        if (pts.length >= 5) this.onLasso(pts);
+      }
+    }
+    if (this.ptrs.size === 0) { this.g = null; this.lasso = null; this.draw(); }
+  }
+}
+
+// ---------- Avatare ----------
+function avatar(u, size = 36) {
+  if (!u) return `<span class="av" style="--s:${size}px">?</span>`;
+  if (u.photo) return `<span class="av" style="--s:${size}px"><img src="${esc(u.photo)}" alt=""></span>`;
+  if (u.emoji) return `<span class="av emo" style="--s:${size}px;background:${esc(u.color)}">${esc(u.emoji)}</span>`;
+  const ini = (u.name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  return `<span class="av" style="--s:${size}px;background:${esc(u.color)}">${esc(ini)}</span>`;
+}
+const stampHtml = (date, grade, cls = '') => `<span class="stamp ${cls}" style="--c:var(--${grade})">SENT<small>${fmtDate(date)}</small></span>`;
+
+// ---------- Dialoge ----------
+const dlg = $('#dlg');
+function openDialog(html, mount) {
+  return new Promise(res => {
+    dlg.innerHTML = `<form method="dialog" class="dl">${html}</form>`;
+    let result = null;
+    const done = v => { result = v; dlg.close(); };
+    dlg.onclose = () => res(result);
+    dlg.querySelector('form').addEventListener('submit', e => e.preventDefault());
+    mount?.(dlg, done);
+    dlg.showModal();
+  });
+}
+function ask(title, text, ok = 'OK', danger = false) {
+  return openDialog(`<h3>${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn ${danger ? 'danger' : 'pri'}" data-ok>${esc(ok)}</button></div>`,
+    (d, done) => { $('[data-x]', d).onclick = () => done(false); $('[data-ok]', d).onclick = () => done(true); });
+}
+function pickFile(input) {
+  return new Promise(res => {
+    input.value = ''; input.onchange = () => res(input.files[0] || null); input.click();
+  });
+}
+
+// ---------- Personen ----------
+async function editPerson(u) {
+  const isNew = !u;
+  const d = u ? { ...u } : { id: uid(), name: '', color: COLORS[S.users.length % COLORS.length], emoji: '', photo: null, created: Date.now() };
+  const ok = await openDialog(`
+    <h3>${isNew ? 'Neue Person' : 'Person bearbeiten'}</h3>
+    <div class="avprev"><span id="pv"></span><div class="row">
+      <button type="button" class="btn ghost" id="ph">Foto wählen</button>
+      <button type="button" class="btn ghost" id="phx" ${d.photo ? '' : 'hidden'}>Foto weg</button></div></div>
+    <label class="field"><span>Name</span><input type="text" id="pn" maxlength="24" value="${esc(d.name)}" placeholder="z. B. Fabi" autocomplete="off"></label>
+    <div class="field"><span>Farbe</span><div class="swatches">${COLORS.map(c => `<button type="button" data-c="${c}" style="background:${c}" class="${c === d.color ? 'on' : ''}" aria-label="Farbe ${c}"></button>`).join('')}</div></div>
+    <div class="field"><span>Symbol (leer = Initialen)</span><div class="emojis">${EMOJIS.map(e => `<button type="button" data-e="${e}" class="${e === (d.emoji || '') ? 'on' : ''}">${e || 'Aa'}</button>`).join('')}</div></div>
+    <div class="acts">${!isNew && S.users.length > 1 ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Löschen</button>' : ''}
+      <button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Speichern</button></div>`,
+    (dl, done) => {
+      const pv = () => { $('#pv', dl).innerHTML = avatar({ ...d, name: $('#pn', dl).value || '?' }, 64); $('#phx', dl).hidden = !d.photo; };
+      pv();
+      $('#pn', dl).oninput = pv;
+      $$('[data-c]', dl).forEach(b => b.onclick = () => { d.color = b.dataset.c; $$('[data-c]', dl).forEach(x => x.classList.toggle('on', x === b)); pv(); });
+      $$('[data-e]', dl).forEach(b => b.onclick = () => { d.emoji = b.dataset.e; d.photo = null; $$('[data-e]', dl).forEach(x => x.classList.toggle('on', x === b)); pv(); });
+      $('#ph', dl).onclick = async () => {
+        const f = await pickFile($('#filePick')); if (!f) return;
+        d.photo = await squareThumb(f); pv();
+      };
+      $('#phx', dl).onclick = () => { d.photo = null; pv(); };
+      $('[data-x]', dl).onclick = () => done(false);
+      $('[data-del]', dl)?.addEventListener('click', () => done('del'));
+      $('[data-ok]', dl).onclick = () => {
+        const n = $('#pn', dl).value.trim(); if (!n) { $('#pn', dl).focus(); return; }
+        d.name = n; done(true);
+      };
+      setTimeout(() => isNew && $('#pn', dl).focus(), 50);
+    });
+  if (ok === 'del') {
+    if (!await ask('Person löschen?', `${d.name} und alle Stempel von ${d.name} werden gelöscht.`, 'Löschen', true)) return null;
+    S.users = S.users.filter(x => x.id !== d.id);
+    S.sends = S.sends.filter(s => s.userId !== d.id);
+    if (S.me === d.id) { S.me = S.users[0]?.id || null; saveMe(); }
+    await saveData(); return null;
+  }
+  if (!ok) return null;
+  if (isNew) S.users.push(d); else Object.assign(user(d.id), d);
+  await saveData();
+  return d;
+}
+async function squareThumb(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url), s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement('canvas'); c.width = c.height = 200;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, 200, 200);
+    return c.toDataURL('image/jpeg', .82);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function chooseMe() {
+  const id = await openDialog(`<h3>Wer klettert gerade?</h3><p>Stempel auf diesem Gerät gehen an diese Person.</p>
+    <div class="crew">${S.users.map(u => `<button type="button" class="person" data-u="${u.id}">${avatar(u, 40)}<span class="n">${esc(u.name)}</span>${u.id === S.me ? '<span class="tag">Ich</span>' : ''}</button>`).join('')}
+    <button type="button" class="person" data-new><span class="av" style="--s:40px;background:var(--panel2);color:var(--ink)">+</span><span class="n">Neue Person</span></button></div>`,
+    (d, done) => {
+      $$('[data-u]', d).forEach(b => b.onclick = () => done(b.dataset.u));
+      $('[data-new]', d).onclick = () => done('new');
+    });
+  if (id === 'new') { const u = await editPerson(); if (u) { S.me = u.id; saveMe(); } }
+  else if (id) { S.me = id; saveMe(); }
+  renderMe(); render();
+}
+function renderMe() {
+  const u = user(S.me);
+  $('#meBtn').innerHTML = u ? `${avatar(u, 36)}<span>${esc(u.name)}</span>` : `<span class="av" style="--s:36px">?</span><span>Wer bist du?</span>`;
+}
+
+// ---------- Navigation ----------
+let route = { tab: 'boulders' }, filter = { grade: 'all', open: false };
+let active = null; // aktive WallView
+function go(r) { route = r; render(); $('#view').scrollTop = 0; }
+$$('#tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
+$('#meBtn').onclick = chooseMe;
+window.addEventListener('popstate', () => { if (route.boulder || route.edit) go({ tab: 'boulders' }); });
+
+function render() {
+  active?.destroy(); active = null;
+  if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
+  document.body.classList.toggle('full', !!route.edit);
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === route.tab));
+  const v = $('#view');
+  if (!W.img) return renderOnboarding(v);
+  if (route.edit) return renderEditor(v);
+  if (route.boulder) return renderDetail(v);
+  if (route.tab === 'board') return renderBoard(v);
+  if (route.tab === 'crew') return renderCrew(v);
+  renderList(v);
+}
+
+// ---------- Onboarding ----------
+function renderOnboarding(v) {
+  v.innerHTML = `<div class="onb">
+    <div class="art">${[['18%', '30%', 38, '#2fd05a'], ['44%', '22%', 30, '#fff'], ['62%', '48%', 34, '#fff'], ['30%', '70%', 22, '#b45cff'], ['76%', '14%', 36, '#ff3b3b'], ['54%', '78%', 20, '#b45cff']]
+      .map(([l, t, s, c]) => `<span style="left:${l};top:${t};width:${s * 1.3}px;height:${s}px;--c:${c}"></span>`).join('')}</div>
+    <h2>Eure Wand.<br>Eure Boulder.</h2>
+    <p>Mach ein Foto von der ganzen Wand, möglichst frontal und gut ausgeleuchtet. Danach tippst du Griffe an und baust Boulder.</p>
+    <button class="btn pri wide" id="up">Wandfoto wählen</button>
+    <button class="btn ghost wide" id="imp">Backup importieren</button>
+  </div>`;
+  $('#up', v).onclick = changeWall;
+  $('#imp', v).onclick = importData;
+}
+async function changeWall() {
+  const f = await pickFile($('#filePick')); if (!f) return;
+  if (S.boulders.length && !await ask('Neues Wandfoto?', 'Die markierten Griffe der bestehenden Boulder passen nur, wenn das neue Foto genau gleich ausgerichtet ist.', 'Foto ersetzen', true)) return;
+  const data = await fileToWallData(f);
+  S.wall = { image: data, updated: Date.now() };
+  await kvSet('wall', S.wall);
+  await setWallImage(data);
+  if (S.boulders.length) { S.boulders.forEach(b => b.thumb = makeThumb(b.holds)); await saveData(); }
+  toast('Wandfoto gespeichert');
+  if (!S.users.length) { const u = await editPerson(); if (u) { S.me = u.id; saveMe(); renderMe(); } }
+  render();
+}
+
+// ---------- Boulder-Liste ----------
+function renderList(v) {
+  const me = S.me;
+  let list = [...S.boulders].sort((a, b) => b.created - a.created);
+  if (filter.grade !== 'all') list = list.filter(b => b.grade === filter.grade);
+  if (filter.open && me) list = list.filter(b => !sendOf(me, b.id));
+  v.innerHTML = `
+    <div class="list-head"><div><h2>Boulder</h2><p>${S.boulders.length} an der Wand</p></div></div>
+    <div class="chips">
+      ${[['all', 'Alle'], ...Object.entries(GRADES).map(([k, g]) => [k, g.label])].map(([k, l]) => `<button class="chip ${filter.grade === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}
+      <button class="chip ${filter.open ? 'on' : ''}" data-open>Noch offen</button>
+    </div>
+    ${list.length ? `<div class="cards">${list.map(b => {
+      const s = me && sendOf(me, b.id), n = sendsFor(b.id).length, setter = user(b.setter);
+      return `<button class="card" data-b="${b.id}">
+        <span class="th" style="background-image:url(${b.thumb})"></span>
+        ${s ? `<span class="mini-stamp">${stampHtml(s.date, b.grade, 'sm')}</span>` : ''}
+        <span class="meta"><h3>${esc(b.name)}</h3>
+          <span class="sub"><span class="grade g-${b.grade}">${GRADES[b.grade].label}</span>
+          <span>${n} ${n === 1 ? 'Send' : 'Sends'}</span>${setter ? `<span style="margin-left:auto;display:flex;align-items:center;gap:6px">${avatar(setter, 22)}${esc(setter.name)}</span>` : ''}</span></span>
+      </button>`;
+    }).join('')}</div>`
+    : `<div class="empty"><h3>${S.boulders.length ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${S.boulders.length ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
+    <button class="btn pri fab" id="new">+ Neuer Boulder</button>`;
+  $$('[data-g]', v).forEach(b => b.onclick = () => { filter.grade = b.dataset.g; render(); });
+  $('[data-open]', v).onclick = () => { filter.open = !filter.open; render(); };
+  $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({}, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
+  $('#new', v).onclick = () => { history.pushState({}, ''); go({ tab: 'boulders', edit: 'new' }); };
+}
+
+// ---------- Boulder-Detail ----------
+let justSent = null;
+function renderDetail(v) {
+  const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
+  const me = S.me, mine = me && sendOf(me, b.id), sends = sendsFor(b.id), setter = user(b.setter);
+  const used = Object.keys(HOLD).filter(t => b.holds.some(h => h.type === t));
+  v.innerHTML = `<div class="detail">
+    <div class="dhead">
+      <button class="icon-btn" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>${esc(b.name)}</h2>
+      <button class="icon-btn" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+    </div>
+    <div class="row"><span class="grade g-${b.grade}">${GRADES[b.grade].label} · ${GRADES[b.grade].pts} ${GRADES[b.grade].pts === 1 ? 'Punkt' : 'Punkte'}</span>
+      ${setter ? `<span class="row" style="gap:6px;color:var(--mute);font-size:14px">${avatar(setter, 22)} geschraubt von ${esc(setter.name)}</span>` : ''}</div>
+    <div class="wallbox"><canvas id="wc"></canvas><span class="zoomhint">Zoomen: zwei Finger oder Doppeltipp</span></div>
+    <div class="legend">${used.map(t => `<span><i style="--c:${HOLD[t].color}"></i>${HOLD[t].label}</span>`).join('')}</div>
+    ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : ''}
+    ${b.notes ? `<p class="notes">${esc(b.notes)}</p>` : ''}
+    <div class="sendbar">
+      ${mine ? `<span class="thump" id="stp">${stampHtml(mine.date, b.grade)}</span>` : ''}
+      <div class="txt">${mine ? `<b>Geschafft!</b><span>+${GRADES[b.grade].pts} für ${esc(user(me)?.name)}</span>` : `<b>Geschafft?</b><span>Stempel ihn ab und hol dir ${GRADES[b.grade].pts} ${GRADES[b.grade].pts === 1 ? 'Punkt' : 'Punkte'}.</span>`}</div>
+      ${mine ? `<button class="btn ghost" id="unsend">Entfernen</button>` : `<button class="btn pri" id="send">Abstempeln</button>`}
+    </div>
+    <div class="sec-t">${sends.length ? `${sends.length} ${sends.length === 1 ? 'Send' : 'Sends'}` : 'Noch niemand oben'}</div>
+    <div class="senders">${sends.map(s => { const u = user(s.userId); return u ? `<div class="sender">${avatar(u, 32)}<span class="n">${esc(u.name)}</span><span class="d">${fmtDate(s.date)}</span></div>` : ''; }).join('')}</div>
+  </div>`;
+  active = new WallView($('#wc', v), { holds: b.holds, gray: true });
+  $('#back', v).onclick = () => history.back();
+  $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
+  $('#send', v)?.addEventListener('click', async () => {
+    if (!me) { await chooseMe(); if (!S.me) return; }
+    if (sendOf(S.me, b.id)) return render();
+    S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now() });
+    justSent = b.id; await saveData(); render(); navigator.vibrate?.(30);
+  });
+  $('#unsend', v)?.addEventListener('click', async () => {
+    if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
+    S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
+  });
+  if (justSent !== b.id) $('#stp', v)?.classList.remove('thump');
+  justSent = null;
+}
+
+// ---------- Editor ----------
+// Mehrfach antippen: Griff -> Tritt -> Start -> Top -> wieder weg
+const CYCLE = ['hand', 'foot', 'start', 'top'];
+function renderEditor(v) {
+  const isNew = route.edit === 'new', orig = isNew ? null : boulder(route.edit);
+  if (!isNew && !orig) return go({ tab: 'boulders' });
+  const st = { holds: orig ? orig.holds.map(h => ({ type: h.type, pts: h.pts.map(p => [...p]) })) : [], undo: [], color: false, pend: new Set() };
+  v.innerHTML = `<div class="editor">
+    <div class="ebar">
+      <button class="btn ghost" id="cancel">Abbrechen</button>
+      <h2>${isNew ? 'Neuer Boulder' : esc(orig.name)}</h2>
+      <button class="btn pri" id="next">Weiter</button>
+    </div>
+    <div class="ecanvas"><canvas id="ec"></canvas><div class="ehint"><span id="hint"></span></div></div>
+    <div class="etools">
+      <div class="cycle">${CYCLE.map(k => `<span style="--c:${HOLD[k].color}"><i></i>${HOLD[k].label}<b id="n-${k}"></b></span>`).join('<em>›</em>')}<em>›</em><span class="off">weg</span></div>
+      <div class="row">
+        <button class="icon-btn" id="undo" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button class="tbtn" id="drawT" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Umfahren</button>
+        <button class="icon-btn" id="colT" aria-label="Ganze Wand in Farbe zeigen"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <button class="icon-btn" id="fit" aria-label="Ganze Wand"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+    </div></div>`;
+  const view = active = new WallView($('#ec', v), {
+    edit: true, gray: true, holds: st.holds,
+    onTap: (ix, iy) => {
+      // Treffer: im Griff, knapp daneben (Fingerbreite) oder an der Stelle eines noch laufenden Tipps
+      const d = view.dpr, sx = (ix * view.k + view.ox) * d, sy = (iy * view.k + view.oy) * d, c = view.ctx, tol = 9 / view.k;
+      const idx = [...st.holds.keys()].reverse();
+      c.save(); c.lineWidth = 18 / view.k; // in Bildpixeln (Transformation ist aktiv)
+      const hit = idx.find(i => c.isPointInPath(holdPath(st.holds[i]), sx, sy))
+        ?? idx.find(i => st.holds[i]._at && Math.hypot(st.holds[i]._at[0] - ix, st.holds[i]._at[1] - iy) < tol * 2)
+        ?? idx.find(i => c.isPointInStroke(holdPath(st.holds[i]), sx, sy));
+      c.restore();
+      push();
+      if (hit !== undefined) {
+        const h = st.holds[hit], next = CYCLE.indexOf(h.type) + 1;
+        if (next >= CYCLE.length) st.holds.splice(hit, 1); else h.type = CYCLE[next];
+        return upd();
+      }
+      if (ix < 0 || iy < 0 || ix > W.w || iy > W.h) { st.undo.pop(); return; }
+      // sofort: schnelle Farberkennung; dann ersetzt die KI-Erkennung die Form
+      const quick = detectHold(ix, iy, Math.max(3, 10 / view.k));
+      const h = { type: 'hand', pts: quick || circleHold('hand', ix, iy, .008).pts, _p: 1, _at: [ix, iy] };
+      st.holds.push(h); upd();
+      const job = samDetect(ix, iy).catch(() => null).then(p => {
+        delete h._p; delete h._at;
+        if (!st.holds.includes(h)) return;
+        if (p) h.pts = p;
+        else if (!quick) { st.holds.splice(st.holds.indexOf(h), 1); toast('Griff nicht erkannt. Tipp: „Umfahren“ einschalten und selbst zeichnen'); }
+        if (active === view) upd();
+      });
+      st.pend.add(job); job.finally(() => st.pend.delete(job));
+    },
+    onLasso: pts => {
+      push(); st.holds.push({ type: 'hand', pts: pts.map(([x, y]) => [clamp(x, 0, W.w) / W.w, clamp(y, 0, W.h) / W.h]) });
+      upd();
+    },
+  });
+  function push() { st.undo.push(JSON.stringify(st.holds)); if (st.undo.length > 80) st.undo.shift(); }
+  function upd() {
+    view.holds = st.holds; view.gray = !st.color; view.draw();
+    $('#drawT', v).classList.toggle('on', view.drawMode); $('#drawT', v).setAttribute('aria-pressed', view.drawMode);
+    $('#colT', v).style.color = st.color ? 'var(--accent)' : '';
+    $('#undo', v).style.opacity = st.undo.length ? 1 : .4;
+    CYCLE.forEach(k => { const n = st.holds.filter(h => h.type === k).length; $('#n-' + k, v).textContent = n ? n : ''; });
+    const pr = samProgress(), busy = st.holds.some(h => h._p);
+    $('#hint', v).textContent = busy ? 'Griff wird erkannt …' : SAM.ok && pr.done < pr.all ? `KI lernt eure Wand kennen … ${pr.done}/${pr.all}` : view.drawMode ? 'Umfahre den Griff mit einem Finger' : st.holds.length ? 'Nochmal tippen = Art ändern' : 'Tippe auf die Griffe deines Boulders';
+  }
+  $('#drawT', v).onclick = () => { view.drawMode = !view.drawMode; upd(); };
+  SAM.onProgress = () => { if (active === view) upd(); };
+  samStart().then(() => { samPrefetch(); if (active === view) upd(); });
+  $('#undo', v).onclick = () => { if (!st.undo.length) return; st.holds = JSON.parse(st.undo.pop()); upd(); };
+  $('#colT', v).onclick = () => { st.color = !st.color; upd(); };
+  $('#fit', v).onclick = () => view.fit();
+  $('#cancel', v).onclick = async () => {
+    if (st.undo.length && !await ask('Verwerfen?', 'Deine Änderungen gehen verloren.', 'Verwerfen', true)) return;
+    route.edit = null; orig ? go({ tab: 'boulders', boulder: orig.id }) : history.back();
+  };
+  $('#next', v).onclick = async () => {
+    if (st.pend.size) { $('#next', v).disabled = true; await Promise.all([...st.pend]); $('#next', v).disabled = false; }
+    if (!st.holds.length) return toast('Tippe zuerst ein paar Griffe an');
+    const saved = await boulderDetails(orig, st.holds.map(({ type, pts }) => ({ type, pts })));
+    if (saved === 'del') { history.back(); return; }
+    if (saved) go({ tab: 'boulders', boulder: saved.id });
+  };
+  upd();
+}
+async function boulderDetails(orig, holds) {
+  const d = { name: orig?.name || '', grade: orig?.grade || 'solid', rules: [...(orig?.rules || [])], notes: orig?.notes || '' };
+  const miss = ['start', 'top'].filter(t => !holds.some(h => h.type === t)).map(t => HOLD[t].label);
+  const r = await openDialog(`
+    <h3>${orig ? 'Boulder bearbeiten' : 'Boulder speichern'}</h3>
+    ${miss.length ? `<p>Hinweis: Es fehlt noch ${miss.join(' und ')}.</p>` : ''}
+    <label class="field"><span>Name</span><input type="text" id="bn" maxlength="40" value="${esc(d.name)}" placeholder="z. B. Lila Laune" autocomplete="off"></label>
+    <div class="field"><span>Grad</span><div class="seg">${Object.entries(GRADES).map(([k, g]) => `<button type="button" class="g-${k} ${d.grade === k ? 'on' : ''}" data-g="${k}">${g.label}<small>${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</small></button>`).join('')}</div></div>
+    <div class="field"><span>Regeln</span><div class="row">${[...new Set([...RULES, ...d.rules])].map(x => `<button type="button" class="chip ${d.rules.includes(x) ? 'on' : ''}" data-r="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
+    <label class="field"><span>Notiz (optional)</span><textarea id="bt" maxlength="300" placeholder="Beta, Tipps, eigene Regeln …">${esc(d.notes)}</textarea></label>
+    <div class="acts">${orig ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Löschen</button>' : ''}
+      <button type="button" class="btn ghost" data-x>Zurück</button><button type="button" class="btn pri" data-ok>Speichern</button></div>`,
+    (dl, done) => {
+      $$('[data-g]', dl).forEach(b => b.onclick = () => { d.grade = b.dataset.g; $$('[data-g]', dl).forEach(x => x.classList.toggle('on', x === b)); });
+      $$('[data-r]', dl).forEach(b => b.onclick = () => { const x = b.dataset.r; d.rules = d.rules.includes(x) ? d.rules.filter(y => y !== x) : [...d.rules, x]; b.classList.toggle('on'); });
+      $('[data-x]', dl).onclick = () => done(null);
+      $('[data-del]', dl)?.addEventListener('click', () => done('del'));
+      $('[data-ok]', dl).onclick = () => {
+        const n = $('#bn', dl).value.trim(); if (!n) { $('#bn', dl).focus(); return; }
+        d.name = n; d.notes = $('#bt', dl).value.trim(); done('ok');
+      };
+    });
+  if (r === 'del') {
+    if (!await ask('Boulder löschen?', `„${d.name}“ und alle Stempel dazu werden gelöscht.`, 'Löschen', true)) return null;
+    S.boulders = S.boulders.filter(b => b.id !== orig.id); S.sends = S.sends.filter(s => s.boulderId !== orig.id);
+    await saveData(); toast('Boulder gelöscht'); return 'del';
+  }
+  if (r !== 'ok') return null;
+  const b = orig || { id: uid(), created: Date.now(), setter: S.me };
+  Object.assign(b, d, { holds, thumb: makeThumb(holds), updated: Date.now() });
+  if (!orig) S.boulders.push(b);
+  await saveData(); toast('Boulder gespeichert');
+  return b;
+}
+
+// ---------- Rangliste ----------
+let period = 'all';
+function renderBoard(v) {
+  const since = period === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : 0;
+  const rows = S.users.map(u => {
+    const c = { warmup: 0, solid: 0, project: 0 }; let pts = 0;
+    S.sends.filter(s => s.userId === u.id && s.date >= since).forEach(s => { const b = boulder(s.boulderId); if (b) { c[b.grade]++; pts += GRADES[b.grade].pts; } });
+    return { u, c, pts, n: c.warmup + c.solid + c.project };
+  }).sort((a, b) => b.pts - a.pts || b.c.project - a.c.project || b.n - a.n || a.u.name.localeCompare(b.u.name));
+  const top = rows.filter(r => r.pts > 0).slice(0, 3);
+  v.innerHTML = `
+    <div class="list-head"><div><h2>Rangliste</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : 'Seit Tag eins'}</p></div></div>
+    <div class="chips"><button class="chip ${period === 'all' ? 'on' : ''}" data-p="all">Gesamt</button><button class="chip ${period === 'month' ? 'on' : ''}" data-p="month">Dieser Monat</button></div>
+    ${top.length >= 2 ? `<div class="podium">${[1, 0, 2].map(i => top[i] ? `<div class="pod p${i + 1}">${avatar(top[i].u, i ? 44 : 56)}<b>${esc(top[i].u.name)}</b><span>${top[i].pts} P</span><div class="bar">${i + 1}</div></div>` : '<div></div>').join('')}</div>` : ''}
+    <div class="board">${rows.length ? rows.map((r, i) => `<div class="rank ${r.u.id === S.me ? 'mine' : ''}">
+      <span class="no">${i + 1}</span>${avatar(r.u, 42)}
+      <span class="who"><b>${esc(r.u.name)}</b><span>${Object.keys(GRADES).map(k => `<em class="g-${k}">${r.c[k]}× ${GRADES[k].label}</em>`).join('')}</span></span>
+      <span class="pts">${r.pts}<small>Punkte</small></span></div>`).join('')
+      : '<div class="empty"><h3>Noch niemand da</h3><p>Leg in der Crew Personen an.</p></div>'}</div>
+    <div class="ptsinfo">${Object.values(GRADES).map(g => `<span>${g.label} = ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>`).join('<span>·</span>')}</div>`;
+  $$('[data-p]', v).forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
+}
+
+// ---------- Crew & Einstellungen ----------
+function renderCrew(v) {
+  v.innerHTML = `
+    <div class="list-head"><div><h2>Crew</h2><p>${S.users.length} ${S.users.length === 1 ? 'Person' : 'Personen'} · kein Login nötig</p></div></div>
+    <div class="crew">${S.users.map(u => {
+      const n = S.sends.filter(s => s.userId === u.id).length, set = S.boulders.filter(b => b.setter === u.id).length;
+      return `<button class="person" data-u="${u.id}">${avatar(u, 44)}<span class="n">${esc(u.name)}<span>${n} Sends · ${set} geschraubt</span></span>${u.id === S.me ? '<span class="tag">Ich</span>' : ''}</button>`;
+    }).join('')}
+    <button class="btn ghost wide" id="add">+ Person hinzufügen</button></div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Wand</h3>
+    <div class="box"><img class="walltn" src="${W.img.src}" alt="Wandfoto"><button class="btn" id="wall">Wandfoto ersetzen</button></div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Daten</h3>
+    <div class="box">
+      <p>Alles wird nur auf diesem Gerät gespeichert. Mit Export und Import könnt ihr Boulder und Stempel zwischen Geräten austauschen. Beim Import werden die Daten zusammengeführt.</p>
+      <div class="row"><button class="btn" id="exp">Exportieren</button><button class="btn" id="imp">Importieren</button></div>
+    </div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Als App installieren</h3>
+    <div class="box"><p><b style="color:var(--ink)">iPhone/iPad:</b> In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“.<br><b style="color:var(--ink)">Android:</b> Im Chrome-Menü „App installieren“ wählen.<br><b style="color:var(--ink)">Computer:</b> Install-Symbol in der Adressleiste.</p></div>`;
+  $$('[data-u]', v).forEach(b => b.onclick = async () => { await editPerson(user(b.dataset.u)); renderMe(); render(); });
+  $('#add', v).onclick = async () => { const u = await editPerson(); if (u && !S.me) { S.me = u.id; saveMe(); } renderMe(); render(); };
+  $('#wall', v).onclick = changeWall;
+  $('#exp', v).onclick = exportData;
+  $('#imp', v).onclick = importData;
+}
+function exportData() {
+  const data = { app: 'wandbuch', version: 1, exported: Date.now(), wall: S.wall, boulders: S.boulders, users: S.users, sends: S.sends };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `wandbuch-${new Date().toLocaleDateString('sv-SE')}.json`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function importData() {
+  const f = await pickFile($('#jsonPick')); if (!f) return;
+  let d; try { d = JSON.parse(await f.text()); } catch (e) { return toast('Datei konnte nicht gelesen werden'); }
+  if (d?.app !== 'wandbuch') return toast('Das ist kein Wandbuch-Backup');
+  const merge = (a, b, newer) => { const m = new Map(a.map(x => [x.id, x])); (b || []).forEach(x => { const o = m.get(x.id); if (!o || newer(x, o)) m.set(x.id, x); }); return [...m.values()]; };
+  const byUpd = (x, o) => (x.updated || x.created || 0) >= (o.updated || o.created || 0);
+  if (d.wall?.image && (!S.wall || (d.wall.updated || 0) > (S.wall.updated || 0))) { S.wall = d.wall; await kvSet('wall', S.wall); await setWallImage(S.wall.image); }
+  S.users = merge(S.users, d.users, byUpd);
+  S.boulders = merge(S.boulders, d.boulders, byUpd);
+  // Sends: pro Person und Boulder nur einer, der frühere gewinnt
+  const sm = new Map();
+  [...S.sends, ...(d.sends || [])].forEach(s => { const k = s.userId + '|' + s.boulderId, o = sm.get(k); if (!o || s.date < o.date) sm.set(k, s); });
+  S.sends = [...sm.values()];
+  await saveData();
+  if (!S.me && S.users.length) await chooseMe();
+  toast('Import fertig'); renderMe(); render();
+}
+
+// ---------- Start ----------
+if (location.search.includes('debug')) { window.__wv = () => active; window.__detect = detectHold; window.__sam = samDetect; window.__samS = SAM; }
+(async () => {
+  idb = await openDB();
+  const [wall, data, me] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me')]);
+  if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [] });
+  S.me = me && S.users.some(u => u.id === me) ? me : null;
+  if (wall?.image) { S.wall = wall; try { await setWallImage(wall.image); } catch (e) { S.wall = null; } }
+  renderMe(); render();
+  if (W.img && !S.users.length) { const u = await editPerson(); if (u) { S.me = u.id; saveMe(); renderMe(); render(); } }
+  else if (W.img && !S.me) chooseMe();
+})();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+}
+}
