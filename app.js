@@ -517,7 +517,7 @@ class WallView {
     this.c = canvas; this.ctx = canvas.getContext('2d');
     this.edit = !!opts.edit; this.gray = opts.gray ?? true;
     this.holds = opts.holds || []; this.sel = -1; this.lasso = null; this.lassoType = 'hand';
-    this.cover = !!opts.cover; this.insets = opts.insets || (() => ({ top: 0, bottom: 0 })); this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
+    this.cover = !!opts.cover; this.onDraw = opts.onDraw || null; this.insets = opts.insets || (() => ({ top: 0, bottom: 0 })); this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
     this.k = 1; this.ox = 0; this.oy = 0; this.fitted = false;
     this.ptrs = new Map(); this.g = null; this.pinch = null;
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
@@ -567,6 +567,7 @@ class WallView {
     x.setTransform(this.k * this.dpr, 0, 0, this.k * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
     x.imageSmoothingQuality = 'high';
     drawWall(x, this.holds, { gray: this.gray, k: this.k, sel: this.sel, lasso: this.lasso, lassoType: this.lassoType });
+    this.onDraw?.();
   }
   down(e) {
     this.c.setPointerCapture?.(e.pointerId);
@@ -861,13 +862,12 @@ function renderDetail(v) {
   const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length, setter = user(b.setter);
   const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
   v.innerHTML = `<div class="bview">
-    <div class="bwall"><canvas id="wc"></canvas>
+    <div class="bwall"><canvas id="wc"></canvas><div class="wstamps" id="ws"></div>
       <div class="btop">
         <button class="icon-btn glass" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
         <h2>${esc(b.name)}</h2>
         <button class="icon-btn glass" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       </div>
-      ${mine && justSent === b.id ? `<div class="bstamp"><span class="thump">${stampHtml(mine.date, b.grade, "big")}</span></div>` : ''}
     <div class="bbar"><div class="bcard">
       <div class="binfo">
         <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${pts}</span>
@@ -880,8 +880,11 @@ function renderDetail(v) {
     </div></div>
     </div>
   </div>`;
-  justSent = null;
-  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets: () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: $('.bbar', v)?.offsetHeight || 0 }) });
+  const fresh = mine && justSent === b.id ? mine.id : null; justSent = null;
+  const insets = () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: $('.bbar', v)?.offsetHeight || 0 });
+  let wallStamps = null;
+  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets, onDraw: () => wallStamps?.update() });
+  wallStamps = mountWallStamps($('#ws', v), active, b, insets, fresh);
   $('#back', v).onclick = back;
   $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
   $('#send', v)?.addEventListener('click', async () => {
@@ -889,12 +892,95 @@ function renderDetail(v) {
     if (sendOf(S.me, b.id)) return render();
     S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now() });
     justSent = b.id; buzz(true); await saveData(); render();
-    setTimeout(() => $('.bstamp')?.classList.add('out'), 1300);
   });
   $('#unsend', v)?.addEventListener('click', async () => {
     if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
     S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
   });
+}
+
+// ---------- Stempel auf der Wand ----------
+// Jeder Send klebt als Stempel mit dem Avatar auf der Wand. Neue Stempel landen zufällig am Rand
+// des sichtbaren Bereichs, möglichst nicht auf Griffen; verschieben per Ziehen.
+const STAMP_PX = 60;
+function stampRot(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) | 0; return (((h % 25) + 25) % 25) - 12; }
+function placeStamps(view, sends, holds, ins) {
+  const k = view.k, R = STAMP_PX / 2 / k, m = R * 1.25;
+  let x0 = Math.max(0, -view.ox / k) + m, x1 = Math.min(W.w, (view.cw - view.ox) / k) - m;
+  let y0 = Math.max(0, (ins.top - view.oy) / k) + m, y1 = Math.min(W.h, (view.ch - ins.bottom - view.oy) / k) - m;
+  if (x1 < x0) x0 = x1 = (x0 + x1) / 2;
+  if (y1 < y0) y0 = y1 = (y0 + y1) / 2;
+  const boxes = holds.map(h => {
+    let a = 1, b = 1, c = 0, d = 0;
+    for (const [x, y] of h.pts) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+    return [a * W.w, b * W.h, c * W.w, d * W.h];
+  });
+  const taken = sends.filter(s => s.pos).map(s => [s.pos[0] * W.w, s.pos[1] * W.h]);
+  const clearance = (px, py) => Math.min(1e9,
+    ...boxes.map(([a, b, c, d]) => Math.hypot(Math.max(a - px, 0, px - c), Math.max(b - py, 0, py - d)) - R),
+    ...taken.map(([tx, ty]) => Math.hypot(px - tx, py - ty) - 2 * R));
+  let changed = false;
+  for (const s of sends) {
+    if (s.pos) continue;
+    const w = x1 - x0, h = y1 - y0, per = 2 * (w + h) || 1;
+    let best = [x0, y0], bestC = -Infinity;
+    for (let i = 0; i < 120; i++) {
+      // zufälliger Punkt in einem schmalen Streifen entlang des Rands
+      let d = Math.random() * per, px, py;
+      const band = Math.random() * R * 1.5;
+      if (d < w) { px = x0 + d; py = y0 + band; }
+      else if ((d -= w) < h) { px = x1 - band; py = y0 + d; }
+      else if ((d -= h) < w) { px = x1 - d; py = y1 - band; }
+      else { d -= w; px = x0 + band; py = y1 - d; }
+      const c = clearance(px, py);
+      if (c > bestC) { bestC = c; best = [px, py]; }
+      if (c > R * 0.6 && i > 20) break;
+    }
+    s.pos = [+(best[0] / W.w).toFixed(4), +(best[1] / W.h).toFixed(4)];
+    taken.push(best); changed = true;
+  }
+  return changed;
+}
+function mountWallStamps(box, view, b, insets, freshId) {
+  let placed = false;
+  const els = new Map();
+  const list = () => sendsFor(b.id).filter(s => user(s.userId));
+  const pos = (el, s) => { el.style.transform = `translate(${s.pos[0] * W.w * view.k + view.ox - STAMP_PX / 2}px,${s.pos[1] * W.h * view.k + view.oy - STAMP_PX / 2}px)`; };
+  function dragStamp(el, id) {
+    let d = null;
+    el.addEventListener('pointerdown', e => {
+      e.stopPropagation(); el.setPointerCapture?.(e.pointerId);
+      const s = S.sends.find(x => x.id === id); if (!s?.pos) return;
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, p: [...s.pos], s, moved: false };
+    });
+    el.addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 6) return;
+      if (!d.moved) { d.moved = true; el.classList.add('drag'); el.classList.remove('fresh'); }
+      d.s.pos = [clamp(d.p[0] + dx / view.k / W.w, 0, 1), clamp(d.p[1] + dy / view.k / W.h, 0, 1)];
+      pos(el, d.s);
+    });
+    const end = e => {
+      if (!d || e.pointerId !== d.id) return;
+      const { s, moved } = d; d = null; el.classList.remove('drag');
+      if (moved) { s.pos = [+s.pos[0].toFixed(4), +s.pos[1].toFixed(4)]; buzz(); saveData(); }
+      else { const u = user(s.userId); toast(`${u?.name || '?'} · ${fmtDate(s.date)}`); }
+    };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  }
+  box.innerHTML = list().map(s => {
+    const u = user(s.userId);
+    return `<button class="wstamp${s.id === freshId ? ' fresh' : ''}" data-s="${s.id}" style="--c:var(--${b.grade});--r:${stampRot(s.id)}deg" aria-label="Stempel von ${esc(u.name)}"><span class="ws-in">${avatar(u, 40)}<b>SENT</b></span></button>`;
+  }).join('');
+  $$('.wstamp', box).forEach(el => { els.set(el.dataset.s, el); dragStamp(el, el.dataset.s); });
+  const update = () => {
+    if (!view.fitted || !view.cw) return;
+    if (!placed) { placed = true; if (placeStamps(view, list(), b.holds, insets())) saveData(); }
+    for (const s of list()) { const el = els.get(s.id); if (el && s.pos) pos(el, s); }
+  };
+  update();
+  return { update };
 }
 
 // ---------- Editor ----------
