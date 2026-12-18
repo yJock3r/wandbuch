@@ -1,5 +1,5 @@
 // Offline-Cache. Version erhöhen, wenn sich Dateien ändern.
-const CACHE = 'wandbuch-v4';
+const CACHE = 'wandbuch-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sam-worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 // Große, unveränderliche Dateien (KI-Modell, Laufzeit): einmal laden, dann aus dem Cache
 const BIG = /\/(models|vendor)\//;

@@ -697,6 +697,8 @@ let active = null; // aktive WallView
 function go(r) { route = r; render(); $('#view').scrollTop = 0; }
 $$('#tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
 $('#meBtn').onclick = chooseMe;
+// Zurück: nutzt den Browser-Verlauf, wenn die App selbst einen Eintrag angelegt hat, sonst direkt zur Liste
+function back() { if (history.state && history.state.w) history.back(); else go({ tab: 'boulders' }); }
 window.addEventListener('popstate', () => { if (route.boulder || route.edit) go({ tab: 'boulders' }); });
 
 function render() {
@@ -765,8 +767,8 @@ function renderList(v) {
     <button class="btn pri fab" id="new">+ Neuer Boulder</button>`;
   $$('[data-g]', v).forEach(b => b.onclick = () => { filter.grade = b.dataset.g; render(); });
   $('[data-open]', v).onclick = () => { filter.open = !filter.open; render(); };
-  $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({}, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
-  $('#new', v).onclick = () => { history.pushState({}, ''); go({ tab: 'boulders', edit: 'new' }); };
+  $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
+  $('#new', v).onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', edit: 'new' }); };
 }
 
 // ---------- Boulder-Detail ----------
@@ -796,7 +798,7 @@ function renderDetail(v) {
     <div class="senders">${sends.map(s => { const u = user(s.userId); return u ? `<div class="sender">${avatar(u, 32)}<span class="n">${esc(u.name)}</span><span class="d">${fmtDate(s.date)}</span></div>` : ''; }).join('')}</div>
   </div>`;
   active = new WallView($('#wc', v), { holds: b.holds, gray: true });
-  $('#back', v).onclick = () => history.back();
+  $('#back', v).onclick = back;
   $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
   $('#send', v)?.addEventListener('click', async () => {
     if (!me) { await chooseMe(); if (!S.me) return; }
@@ -889,13 +891,13 @@ function renderEditor(v) {
   $('#fit', v).onclick = () => view.fit();
   $('#cancel', v).onclick = async () => {
     if (st.undo.length && !await ask('Verwerfen?', 'Deine Änderungen gehen verloren.', 'Verwerfen', true)) return;
-    route.edit = null; orig ? go({ tab: 'boulders', boulder: orig.id }) : history.back();
+    orig ? go({ tab: 'boulders', boulder: orig.id }) : back();
   };
   $('#next', v).onclick = async () => {
     if (st.pend.size) { $('#next', v).disabled = true; await Promise.all([...st.pend]); $('#next', v).disabled = false; }
     if (!st.holds.length) return toast('Tippe zuerst ein paar Griffe an');
     const saved = await boulderDetails(orig, st.holds.map(({ type, pts }) => ({ type, pts })));
-    if (saved === 'del') { history.back(); return; }
+    if (saved === 'del') { back(); return; }
     if (saved) go({ tab: 'boulders', boulder: saved.id });
   };
   upd();
