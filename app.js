@@ -875,7 +875,7 @@ function renderDetail(v) {
         ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : `<span class="norules">Keine Regeln</span>`}
       </div>
       ${mine
-        ? `<button class="sendit done" id="unsend" aria-label="Send entfernen">${stampHtml(mine.date, b.grade)}</button>`
+        ? `<button class="sendit done" id="unsend" aria-label="Send entfernen"><span class="bstamp-av" style="--c:var(--${b.grade})"><span class="ws-in" style="--r:${stampRot(mine.id || b.id)}deg">${avatar(user(me), 46)}<b>SENT</b></span><small>${fmtDate(mine.date)}</small></span></button>`
         : `<button class="sendit" id="send">Send it<small>${n ? `${n} ${n === 1 ? 'Send' : 'Sends'}` : `+${pts}`}</small></button>`}
     </div></div>
     </div>

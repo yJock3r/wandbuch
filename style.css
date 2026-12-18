@@ -216,7 +216,7 @@ button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);f
 .norules{color:#fffa;font-size:13px;text-shadow:0 1px 4px #000}
 .sendit{flex:none;min-width:112px;min-height:58px;padding:0 18px;border-radius:16px;background:var(--accent);color:#fff;font-weight:900;font-size:19px;display:grid;place-items:center;line-height:1.05}
 .sendit small{font-size:11px;font-weight:700;opacity:.7}
-.sendit.done{min-width:0;padding:0;background:none}
+.sendit.done{min-width:0;padding:0 4px;background:none;box-shadow:none}
 .sendit.done .stamp{width:72px;height:72px;font-size:15px}
 .sendit.done .stamp small{font-size:9px}
 .bbar .grade{background:color-mix(in srgb,var(--g) 30%,#000c)}
@@ -282,3 +282,7 @@ body.full #tabs{display:none}
 .wstamp.fresh .ws-in{animation:wthump .55s cubic-bezier(.2,.9,.3,1.2) both}
 @keyframes wthump{0%{transform:rotate(calc(var(--r) - 30deg)) scale(2.8);opacity:0}60%{transform:rotate(var(--r)) scale(.9);opacity:1}100%{transform:rotate(var(--r)) scale(1)}}
 @media (prefers-reduced-motion:reduce){.wstamp.fresh .ws-in{animation:none}}
+.bstamp-av{display:grid;justify-items:center;gap:12px;width:72px}
+.bstamp-av .ws-in{width:68px;height:68px}
+.bstamp-av .ws-in b{font-size:10px;bottom:-9px}
+.bstamp-av small{font-size:10px;font-weight:700;opacity:1;color:var(--c);line-height:1}
