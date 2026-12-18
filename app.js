@@ -1007,7 +1007,7 @@ function renderEditor(v) {
       </div>
     </div></div>`;
   const view = active = new WallView($('#ec', v), {
-    edit: true, gray: true, holds: st.holds,
+    edit: true, gray: st.holds.length > 0, holds: st.holds,
     onTap: (ix, iy) => {
       // Treffer: im Griff, knapp daneben (Fingerbreite) oder an der Stelle eines noch laufenden Tipps
       const d = view.dpr, sx = (ix * view.k + view.ox) * d, sy = (iy * view.k + view.oy) * d, c = view.ctx, tol = 9 / view.k;
@@ -1044,7 +1044,7 @@ function renderEditor(v) {
   });
   function push() { st.undo.push(JSON.stringify(st.holds)); if (st.undo.length > 80) st.undo.shift(); }
   function upd() {
-    view.holds = st.holds; view.gray = !st.color; view.draw();
+    view.holds = st.holds; view.gray = !st.color && st.holds.length > 0; view.draw();
     $('#drawT', v).classList.toggle('on', view.drawMode); $('#drawT', v).setAttribute('aria-pressed', view.drawMode);
     $('#colT', v).style.color = st.color ? 'var(--accent-hi)' : '';
     $('#undo', v).style.opacity = st.undo.length ? 1 : .4;
