@@ -498,7 +498,7 @@ class WallView {
     this.c = canvas; this.ctx = canvas.getContext('2d');
     this.edit = !!opts.edit; this.gray = opts.gray ?? true;
     this.holds = opts.holds || []; this.sel = -1; this.lasso = null; this.lassoType = 'hand';
-    this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
+    this.cover = !!opts.cover; this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
     this.k = 1; this.ox = 0; this.oy = 0; this.fitted = false;
     this.ptrs = new Map(); this.g = null; this.pinch = null;
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
@@ -515,9 +515,21 @@ class WallView {
     const r = this.c.getBoundingClientRect(); if (!r.width || !r.height) return;
     this.cw = r.width; this.ch = r.height; this.dpr = window.devicePixelRatio || 1;
     this.c.width = Math.round(r.width * this.dpr); this.c.height = Math.round(r.height * this.dpr);
-    if (!this.fitted || this.k <= this.base * 1.001) this.fit(); else { this.clampPan(); this.draw(); }
+    if (!this.fitted || (!this.cover && this.k <= this.base * 1.001)) this.fit(); else { this.clampPan(); this.draw(); }
   }
-  fit() { this.k = this.base; this.fitted = true; this.clampPan(); this.draw(); }
+  fit() {
+    this.k = this.base; this.fitted = true;
+    if (this.cover && this.holds.length) {
+      // Bildschirm füllen, aber alle Griffe des Boulders sichtbar lassen
+      let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+      for (const h of this.holds) for (const [x, y] of h.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      const bw = (x1 - x0) * W.w * 1.25 + 40, bh = (y1 - y0) * W.h * 1.25 + 40;
+      const fill = Math.max(this.cw / W.w, this.ch / W.h);
+      this.k = clamp(Math.min(fill, this.cw / bw, this.ch / bh), this.base, this.base * 10);
+      this.ox = this.cw / 2 - (x0 + x1) / 2 * W.w * this.k; this.oy = this.ch / 2 - (y0 + y1) / 2 * W.h * this.k;
+    }
+    this.clampPan(); this.draw();
+  }
   clampPan() {
     const iw = W.w * this.k, ih = W.h * this.k;
     this.ox = iw <= this.cw ? (this.cw - iw) / 2 : clamp(this.ox, this.cw - iw, 0);
@@ -727,7 +739,7 @@ window.addEventListener('popstate', () => { if (route.boulder || route.edit) go(
 function render() {
   active?.destroy(); active = null;
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
-  document.body.classList.toggle('full', !!route.edit);
+  document.body.classList.toggle('full', !!(route.edit || route.boulder));
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === route.tab));
   const v = $('#view');
   if (!W.img) return renderOnboarding(v);
@@ -798,29 +810,29 @@ function renderList(v) {
 let justSent = null;
 function renderDetail(v) {
   const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
-  const me = S.me, mine = me && sendOf(me, b.id), sends = sendsFor(b.id), setter = user(b.setter);
-  const used = Object.keys(HOLD).filter(t => b.holds.some(h => h.type === t));
-  v.innerHTML = `<div class="detail">
-    <div class="dhead">
-      <button class="icon-btn" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <h2>${esc(b.name)}</h2>
-      <button class="icon-btn" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+  const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length;
+  const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
+  v.innerHTML = `<div class="bview">
+    <div class="bwall"><canvas id="wc"></canvas>
+      <div class="btop">
+        <button class="icon-btn glass" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>${esc(b.name)}</h2>
+        <button class="icon-btn glass" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+      </div>
+      ${mine && justSent === b.id ? `<div class="bstamp"><span class="thump">${stampHtml(mine.date, b.grade, "big")}</span></div>` : ''}
     </div>
-    <div class="row"><span class="grade g-${b.grade}">${GRADES[b.grade].label} · ${GRADES[b.grade].pts} ${GRADES[b.grade].pts === 1 ? 'Punkt' : 'Punkte'}</span>
-      ${setter ? `<span class="row" style="gap:6px;color:var(--mute);font-size:14px">${avatar(setter, 22)} geschraubt von ${esc(setter.name)}</span>` : ''}</div>
-    <div class="wallbox"><canvas id="wc"></canvas><span class="zoomhint">Zoomen: zwei Finger oder Doppeltipp</span></div>
-    <div class="legend">${used.map(t => `<span><i style="--c:${HOLD[t].color}"></i>${HOLD[t].label}</span>`).join('')}</div>
-    ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : ''}
-    ${b.notes ? `<p class="notes">${esc(b.notes)}</p>` : ''}
-    <div class="sendbar">
-      ${mine ? `<span class="thump" id="stp">${stampHtml(mine.date, b.grade)}</span>` : ''}
-      <div class="txt">${mine ? `<b>Geschafft!</b><span>+${GRADES[b.grade].pts} für ${esc(user(me)?.name)}</span>` : `<b>Geschafft?</b><span>Stempel ihn ab und hol dir ${GRADES[b.grade].pts} ${GRADES[b.grade].pts === 1 ? 'Punkt' : 'Punkte'}.</span>`}</div>
-      ${mine ? `<button class="btn ghost" id="unsend">Entfernen</button>` : `<button class="btn pri" id="send">Abstempeln</button>`}
+    <div class="bbar">
+      <div class="binfo">
+        <span class="grade g-${b.grade}">${g.label} · ${pts}</span>
+        ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : `<span class="norules">Keine Regeln</span>`}
+      </div>
+      ${mine
+        ? `<button class="sendit done" id="unsend" aria-label="Send entfernen">${stampHtml(mine.date, b.grade)}</button>`
+        : `<button class="sendit" id="send">Send it<small>${n ? `${n} ${n === 1 ? 'Send' : 'Sends'}` : `+${pts}`}</small></button>`}
     </div>
-    <div class="sec-t">${sends.length ? `${sends.length} ${sends.length === 1 ? 'Send' : 'Sends'}` : 'Noch niemand oben'}</div>
-    <div class="senders">${sends.map(s => { const u = user(s.userId); return u ? `<div class="sender">${avatar(u, 32)}<span class="n">${esc(u.name)}</span><span class="d">${fmtDate(s.date)}</span></div>` : ''; }).join('')}</div>
   </div>`;
-  active = new WallView($('#wc', v), { holds: b.holds, gray: true });
+  justSent = null;
+  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true });
   $('#back', v).onclick = back;
   $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
   $('#send', v)?.addEventListener('click', async () => {
@@ -828,13 +840,12 @@ function renderDetail(v) {
     if (sendOf(S.me, b.id)) return render();
     S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now() });
     justSent = b.id; buzz(true); await saveData(); render();
+    setTimeout(() => $('.bstamp')?.classList.add('out'), 1300);
   });
   $('#unsend', v)?.addEventListener('click', async () => {
     if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
     S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
   });
-  if (justSent !== b.id) $('#stp', v)?.classList.remove('thump');
-  justSent = null;
 }
 
 // ---------- Editor ----------
