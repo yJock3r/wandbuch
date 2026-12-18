@@ -15,7 +15,26 @@ const HOLD = {
 };
 const RULES = ['Feet follow hands', 'Nur lila Tritte', 'Kein Kickboard', 'Tritte frei', 'Sitzstart'];
 const COLORS = ['#ff5a36', '#f2a33a', '#ffd43b', '#3fbf7f', '#38c5d6', '#4d8dff', '#9b6bff', '#ff6fb5', '#d9d6cf'];
-const EMOJIS = ['', '🦎', '🐒', '🦊', '🐻', '🐼', '🦉', '🐙', '🦖', '🐐', '🦅', '🐸', '🔥', '⚡', '🌵', '🍕', '🧗'];
+// Boulder-Motive für Avatare: 24er Raster, Linien, minimalistisch
+const AVATAR_ICONS = {
+  crimp:   ['Leiste', '<path d="M3 13.5c0-1.4 1.1-2.5 2.5-2.5h13c1.4 0 2.5 1.1 2.5 2.5S19.9 16 18.5 16h-13C4.1 16 3 14.9 3 13.5z"/><circle cx="12" cy="13.5" r=".9" class="f"/>'],
+  sloper:  ['Sloper', '<path d="M3 18c.8-6 4.3-10 9-10s8.2 4 9 10z"/><circle cx="12" cy="13" r=".9" class="f"/>'],
+  jug:     ['Henkel', '<path d="M3.5 8h17c0 6.5-3.6 11-8.5 11S3.5 14.5 3.5 8z"/><path d="M8 8c0 3 1.7 5.5 4 5.5S16 11 16 8"/>'],
+  pinch:   ['Zange', '<rect x="8.5" y="3" width="7" height="18" rx="3.5"/><circle cx="12" cy="12" r=".9" class="f"/>'],
+  volume:  ['Volumen', '<path d="M3 19.5 12 4l9 15.5z"/><path d="M12 4v15.5"/>'],
+  boulder: ['Fels', '<path d="M2.5 19.5 6 12l4.5-4 5 1.5 3.5 4.5 2.5 5.5z"/><path d="M10.5 8l1.5 5.5 3.5-4"/>'],
+  shoe:    ['Kletterschuh', '<path d="M3 16.5c0-1.8 1-3 2.6-3.4L9 8l4.5 3.2c2.2 1.4 4.9 1.6 6.4 2.6 1.6 1 1.4 4.2-.9 4.2H4.5A1.5 1.5 0 0 1 3 16.5z"/><path d="M9 8l1.2 3.4M11.2 9.6l1.4 3"/>'],
+  chalk:   ['Chalkbag', '<path d="M6 9h12l-1 10a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 19z"/><path d="M5 9h14"/><path d="M9.5 5.5h.01M12.5 3.5h.01M14.5 6h.01" class="d"/>'],
+  hand:    ['Hand', '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V6a1.5 1.5 0 0 1 3 0v8c0 4-2.7 7-6.5 7-2.6 0-4.2-1.3-5.5-3.5l-2-3.3a1.5 1.5 0 0 1 2.4-1.8L8 15"/>'],
+  brush:   ['Bürste', '<path d="M3.5 20.5l8-8"/><path d="M10.5 10.5l3 3 7-7-3-3z"/><path d="M13 8l3 3M15.5 5.5l3 3"/>'],
+  pad:     ['Crashpad', '<rect x="2.5" y="9" width="19" height="9" rx="2"/><path d="M12 9v9M6 18v1.5M18 18v1.5"/>'],
+  biner:   ['Karabiner', '<rect x="7" y="2.5" width="10" height="19" rx="5"/><path d="M17 8.5l-3.5 6"/>'],
+  flash:   ['Flash', '<path d="M13.5 2.5 5 14h6.5l-1 7.5L19 10h-6.5z"/>'],
+  top:     ['Top', '<path d="M6 21.5V3"/><path d="M6 3.5h12l-2.5 4 2.5 4H6"/>'],
+  dyno:    ['Dyno', '<circle cx="15.5" cy="4.5" r="2"/><path d="M14.5 8 11 14.5"/><path d="M13.5 9.5 19 6.5M13 10.5l-4.5-2"/><path d="M11 14.5 6.5 16.5M11 14.5l1.5 6"/>'],
+};
+const ICON_KEYS = Object.keys(AVATAR_ICONS);
+const iconSvg = k => `<svg viewBox="0 0 24 24" class="avi" aria-hidden="true">${AVATAR_ICONS[k][1]}</svg>`;
 
 // ---------- Hilfen ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -603,7 +622,9 @@ class WallView {
 function avatar(u, size = 36) {
   if (!u) return `<span class="av" style="--s:${size}px">?</span>`;
   if (u.photo) return `<span class="av" style="--s:${size}px"><img src="${esc(u.photo)}" alt=""></span>`;
-  if (u.emoji) return `<span class="av emo" style="--s:${size}px;background:${esc(u.color)}">${esc(u.emoji)}</span>`;
+  // früher Smileys: diese Personen bekommen fest ein Motiv (aus ihrer ID abgeleitet)
+  const ic = AVATAR_ICONS[u.icon] ? u.icon : u.emoji ? ICON_KEYS[[...String(u.id)].reduce((a, c) => a + c.charCodeAt(0), 0) % ICON_KEYS.length] : null;
+  if (ic) return `<span class="av ico" style="--s:${size}px;background:${esc(u.color)}">${iconSvg(ic)}</span>`;
   const ini = (u.name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   return `<span class="av" style="--s:${size}px;background:${esc(u.color)}">${esc(ini)}</span>`;
 }
@@ -671,7 +692,7 @@ document.addEventListener('touchstart', () => {}, { passive: true }); // :active
 // ---------- Personen ----------
 async function editPerson(u) {
   const isNew = !u;
-  const d = u ? { ...u } : { id: uid(), name: '', color: COLORS[S.users.length % COLORS.length], emoji: '', photo: null, created: Date.now() };
+  const d = u ? { ...u } : { id: uid(), name: '', color: COLORS[S.users.length % COLORS.length], icon: ICON_KEYS[S.users.length % ICON_KEYS.length], photo: null, created: Date.now() };
   const ok = await openDialog(`
     <h3>${isNew ? 'Neue Person' : 'Person bearbeiten'}</h3>
     <div class="avprev"><span id="pv"></span><div class="row">
@@ -679,7 +700,7 @@ async function editPerson(u) {
       <button type="button" class="btn ghost" id="phx" ${d.photo ? '' : 'hidden'}>Foto weg</button></div></div>
     <label class="field"><span>Name</span><input type="text" id="pn" maxlength="24" value="${esc(d.name)}" placeholder="z. B. Fabi" autocomplete="off"></label>
     <div class="field"><span>Farbe</span><div class="swatches">${COLORS.map(c => `<button type="button" data-c="${c}" style="background:${c}" class="${c === d.color ? 'on' : ''}" aria-label="Farbe ${c}"></button>`).join('')}</div></div>
-    <div class="field"><span>Symbol (leer = Initialen)</span><div class="emojis">${EMOJIS.map(e => `<button type="button" data-e="${e}" class="${e === (d.emoji || '') ? 'on' : ''}">${e || 'Aa'}</button>`).join('')}</div></div>
+    <div class="field"><span>Motiv</span><div class="icons">${['', ...ICON_KEYS].map(k => `<button type="button" data-e="${k}" class="${k === (d.icon || (d.emoji ? '?' : '')) ? 'on' : ''}" aria-label="${k ? AVATAR_ICONS[k][0] : 'Initialen'}" title="${k ? AVATAR_ICONS[k][0] : 'Initialen'}">${k ? iconSvg(k) : 'Aa'}</button>`).join('')}</div></div>
     <div class="acts">${!isNew && S.users.length > 1 ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Löschen</button>' : ''}
       <button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Speichern</button></div>`,
     (dl, done) => {
@@ -687,7 +708,7 @@ async function editPerson(u) {
       pv();
       $('#pn', dl).oninput = pv;
       $$('[data-c]', dl).forEach(b => b.onclick = () => { d.color = b.dataset.c; $$('[data-c]', dl).forEach(x => x.classList.toggle('on', x === b)); pv(); });
-      $$('[data-e]', dl).forEach(b => b.onclick = () => { d.emoji = b.dataset.e; d.photo = null; $$('[data-e]', dl).forEach(x => x.classList.toggle('on', x === b)); pv(); });
+      $$('[data-e]', dl).forEach(b => b.onclick = () => { d.icon = b.dataset.e; delete d.emoji; d.photo = null; $$('[data-e]', dl).forEach(x => x.classList.toggle('on', x === b)); pv(); });
       $('#ph', dl).onclick = async () => {
         const f = await pickFile($('#filePick')); if (!f) return;
         d.photo = await squareThumb(f); pv();
