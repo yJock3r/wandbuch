@@ -620,6 +620,29 @@ function pickFile(input) {
   });
 }
 
+
+// ---------- Haptik ----------
+// Android: Vibration-API. iPhone (Safari ab iOS 18): Umschalten eines versteckten Schalters löst ein kurzes Klopfen aus.
+const IOS_SWITCH = (() => {
+  if ('vibrate' in navigator) return null;
+  const l = document.createElement('label'), i = document.createElement('input');
+  l.setAttribute('aria-hidden', 'true');
+  l.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+  i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+  l.appendChild(i); document.body.appendChild(l); return l;
+})();
+function buzz(strong = false) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(strong ? [18, 50, 28] : 9);
+    else if (IOS_SWITCH) { IOS_SWITCH.click(); if (strong) setTimeout(() => IOS_SWITCH.click(), 90); }
+  } catch (e) {}
+}
+document.addEventListener('pointerdown', e => {
+  const t = e.target.closest?.('button,[data-b],a,.chip');
+  if (t && !t.disabled && !t.closest('label[aria-hidden]')) buzz();
+}, { capture: true, passive: true });
+document.addEventListener('touchstart', () => {}, { passive: true }); // :active-Zustand auf iOS aktivieren
+
 // ---------- Personen ----------
 async function editPerson(u) {
   const isNew = !u;
@@ -804,7 +827,7 @@ function renderDetail(v) {
     if (!me) { await chooseMe(); if (!S.me) return; }
     if (sendOf(S.me, b.id)) return render();
     S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now() });
-    justSent = b.id; await saveData(); render(); navigator.vibrate?.(30);
+    justSent = b.id; buzz(true); await saveData(); render();
   });
   $('#unsend', v)?.addEventListener('click', async () => {
     if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
@@ -852,13 +875,13 @@ function renderEditor(v) {
       if (hit !== undefined) {
         const h = st.holds[hit], next = CYCLE.indexOf(h.type) + 1;
         if (next >= CYCLE.length) st.holds.splice(hit, 1); else h.type = CYCLE[next];
-        return upd();
+        buzz(); return upd();
       }
       if (ix < 0 || iy < 0 || ix > W.w || iy > W.h) { st.undo.pop(); return; }
       // sofort: schnelle Farberkennung; dann ersetzt die KI-Erkennung die Form
       const quick = detectHold(ix, iy, Math.max(3, 10 / view.k));
       const h = { type: 'hand', pts: quick || circleHold('hand', ix, iy, .008).pts, _p: 1, _at: [ix, iy] };
-      st.holds.push(h); upd();
+      st.holds.push(h); buzz(); upd();
       const job = samDetect(ix, iy).catch(() => null).then(p => {
         delete h._p; delete h._at;
         if (!st.holds.includes(h)) return;
@@ -869,7 +892,7 @@ function renderEditor(v) {
       st.pend.add(job); job.finally(() => st.pend.delete(job));
     },
     onLasso: pts => {
-      push(); st.holds.push({ type: 'hand', pts: pts.map(([x, y]) => [clamp(x, 0, W.w) / W.w, clamp(y, 0, W.h) / W.h]) });
+      push(); buzz(); st.holds.push({ type: 'hand', pts: pts.map(([x, y]) => [clamp(x, 0, W.w) / W.w, clamp(y, 0, W.h) / W.h]) });
       upd();
     },
   });
