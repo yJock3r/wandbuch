@@ -847,7 +847,7 @@ function renderList(v) {
       </button>`;
     }).join('')}</div>`
     : `<div class="empty"><h3>${S.boulders.length ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${S.boulders.length ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
-    <button class="btn pri fab" id="new">+ Neuer Boulder</button>`;
+    <button class="fab" id="new" aria-label="Neuer Boulder"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
   $$('[data-g]', v).forEach(b => b.onclick = () => { filter.grade = b.dataset.g; render(); });
   $('[data-open]', v).onclick = () => { filter.open = !filter.open; render(); };
   $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
