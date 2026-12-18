@@ -498,7 +498,7 @@ class WallView {
     this.c = canvas; this.ctx = canvas.getContext('2d');
     this.edit = !!opts.edit; this.gray = opts.gray ?? true;
     this.holds = opts.holds || []; this.sel = -1; this.lasso = null; this.lassoType = 'hand';
-    this.cover = !!opts.cover; this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
+    this.cover = !!opts.cover; this.insets = opts.insets || (() => ({ top: 0, bottom: 0 })); this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
     this.k = 1; this.ox = 0; this.oy = 0; this.fitted = false;
     this.ptrs = new Map(); this.g = null; this.pinch = null;
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
@@ -520,13 +520,14 @@ class WallView {
   fit() {
     this.k = this.base; this.fitted = true;
     if (this.cover && this.holds.length) {
-      // Bildschirm füllen, aber alle Griffe des Boulders sichtbar lassen
+      // Bildschirm füllen und auf die Griffe des Boulders ausrichten
       let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
       for (const h of this.holds) for (const [x, y] of h.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
       const bw = (x1 - x0) * W.w * 1.25 + 40, bh = (y1 - y0) * W.h * 1.25 + 40;
+      const { top, bottom } = this.insets(), vh = Math.max(80, this.ch - top - bottom);
       const fill = Math.max(this.cw / W.w, this.ch / W.h);
-      this.k = clamp(Math.min(fill, this.cw / bw, this.ch / bh), this.base, this.base * 10);
-      this.ox = this.cw / 2 - (x0 + x1) / 2 * W.w * this.k; this.oy = this.ch / 2 - (y0 + y1) / 2 * W.h * this.k;
+      this.k = clamp(Math.max(fill, Math.min(this.cw / bw, vh / bh, fill * 2.5)), this.base, this.base * 10); // immer bildschirmfüllend, bei kleinen Bouldern näher ran
+      this.ox = this.cw / 2 - (x0 + x1) / 2 * W.w * this.k; this.oy = top + vh / 2 - (y0 + y1) / 2 * W.h * this.k;
     }
     this.clampPan(); this.draw();
   }
@@ -810,7 +811,7 @@ function renderList(v) {
 let justSent = null;
 function renderDetail(v) {
   const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
-  const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length;
+  const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length, setter = user(b.setter);
   const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
   v.innerHTML = `<div class="bview">
     <div class="bwall"><canvas id="wc"></canvas>
@@ -820,19 +821,20 @@ function renderDetail(v) {
         <button class="icon-btn glass" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       </div>
       ${mine && justSent === b.id ? `<div class="bstamp"><span class="thump">${stampHtml(mine.date, b.grade, "big")}</span></div>` : ''}
-    </div>
     <div class="bbar">
       <div class="binfo">
-        <span class="grade g-${b.grade}">${g.label} · ${pts}</span>
+        <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${pts}</span>
+          ${setter ? `<span class="bset">${avatar(setter, 22)}<span>gesetzt von <b>${esc(setter.name)}</b></span></span>` : ''}</div>
         ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : `<span class="norules">Keine Regeln</span>`}
       </div>
       ${mine
         ? `<button class="sendit done" id="unsend" aria-label="Send entfernen">${stampHtml(mine.date, b.grade)}</button>`
         : `<button class="sendit" id="send">Send it<small>${n ? `${n} ${n === 1 ? 'Send' : 'Sends'}` : `+${pts}`}</small></button>`}
     </div>
+    </div>
   </div>`;
   justSent = null;
-  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true });
+  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets: () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: $('.bbar', v)?.offsetHeight || 0 }) });
   $('#back', v).onclick = back;
   $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
   $('#send', v)?.addEventListener('click', async () => {

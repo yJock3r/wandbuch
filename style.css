@@ -196,8 +196,8 @@ button,.chip,[data-b]{transition:transform .09s ease,filter .09s ease;-webkit-ta
 button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);filter:brightness(1.25)}
 #tabs button:active{transform:scale(.9)}
 /* Boulder-Vollbild */
-.bview{height:100%;display:grid;grid-template-rows:1fr auto;background:#0c0c0d}
-.bwall{position:relative;overflow:hidden;touch-action:none}
+.bview{height:100%;background:#0c0c0d}
+.bwall{position:relative;height:100%;overflow:hidden;touch-action:none}
 .bwall canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .btop{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;padding:calc(10px + var(--safe-t)) 12px 24px;background:linear-gradient(#000a,#0000);pointer-events:none}
 .btop>*{pointer-events:auto}
@@ -207,13 +207,18 @@ button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);f
 .bstamp.out{opacity:0}
 .stamp.big{width:150px;height:150px;font-size:34px;border-width:6px}
 .stamp.big small{font-size:15px;margin-top:6px}
-.bbar{display:flex;align-items:center;gap:12px;background:var(--bg);border-top:1px solid var(--line);padding:12px 14px calc(12px + var(--safe-b))}
+.bbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;gap:12px;padding:40px 14px calc(14px + var(--safe-b));background:linear-gradient(#0000,#000b 45%,#000d);pointer-events:none}
+.bbar>*{pointer-events:auto}
+.bmeta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.bset{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#fffc;text-shadow:0 1px 4px #000}
+.bset b{color:#fff}
 .binfo{flex:1;min-width:0;display:grid;gap:6px;justify-items:start}
 .binfo .rules{gap:6px}
-.binfo .rule{font-size:20px;padding:0 8px}
-.norules{color:var(--mute);font-size:13px}
+.binfo .rule{font-size:20px;padding:0 8px;background:#0008;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.norules{color:#fffa;font-size:13px;text-shadow:0 1px 4px #000}
 .sendit{flex:none;min-width:112px;min-height:58px;padding:0 18px;border-radius:16px;background:var(--accent);color:#111;font-weight:900;font-size:19px;display:grid;place-items:center;line-height:1.05}
 .sendit small{font-size:11px;font-weight:700;opacity:.7}
 .sendit.done{min-width:0;padding:0;background:none}
 .sendit.done .stamp{width:72px;height:72px;font-size:15px}
 .sendit.done .stamp small{font-size:9px}
+.bbar .grade{background:color-mix(in srgb,var(--g) 30%,#000c)}
