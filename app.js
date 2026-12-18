@@ -960,7 +960,7 @@ function renderEditor(v) {
   function upd() {
     view.holds = st.holds; view.gray = !st.color; view.draw();
     $('#drawT', v).classList.toggle('on', view.drawMode); $('#drawT', v).setAttribute('aria-pressed', view.drawMode);
-    $('#colT', v).style.color = st.color ? 'var(--accent)' : '';
+    $('#colT', v).style.color = st.color ? 'var(--accent-hi)' : '';
     $('#undo', v).style.opacity = st.undo.length ? 1 : .4;
     CYCLE.forEach(k => { const n = st.holds.filter(h => h.type === k).length; $('#n-' + k, v).textContent = n ? n : ''; });
     const pr = samProgress(), busy = st.holds.some(h => h._p);
