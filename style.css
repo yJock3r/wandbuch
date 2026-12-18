@@ -227,3 +227,10 @@ button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);f
 .sendit.done .stamp small{font-size:9px}
 .bbar .grade{background:color-mix(in srgb,var(--g) 30%,#000c)}
 [hidden]{display:none!important}
+/* Synchronisation */
+.box.sync{display:grid;gap:10px}
+.syncline{display:flex;align-items:center;gap:8px;color:var(--ink)!important;font-weight:600;margin:0}
+.syncline .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
+.syncline .dot.on{background:var(--warmup);box-shadow:0 0 0 4px color-mix(in srgb,var(--warmup) 25%,transparent)}
+#syncState.bad{color:var(--project)}
+.box.sync .row{flex-wrap:nowrap}.box.sync .row .btn{flex:1 1 0;padding:0 10px}

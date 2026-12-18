@@ -5,12 +5,21 @@ Boulderwand Scheune – Boulder auf einem Foto der eigenen Wand erstellen, sende
 - Griffe antippen: Die KI (MobileSAM, läuft lokal im Browser) erkennt die Form des Griffs.
 - Nochmal tippen ändert die Art: Griff → Tritt → Start → Top → abgewählt.
 - Grade: Warm-Up (1 Punkt), Solid (3), Project (10) – mit Rangliste.
-- Kein Login. Daten liegen lokal auf dem Gerät; Austausch per JSON-Export/-Import.
+- Kein Login. Daten liegen auf dem Gerät und gleichen sich über eine Crew automatisch zwischen Geräten ab.
 
 ## Nutzen
 
 Die App ist eine installierbare Web-App (PWA). Auf GitHub Pages öffnen und dann
 „Zum Home-Bildschirm hinzufügen“ (iPhone: Teilen-Menü, Android: Browser-Menü).
+
+## Synchronisation einrichten (einmalig)
+
+1. Kostenloses Projekt auf https://supabase.com anlegen.
+2. Im Projekt unter **SQL Editor** den Inhalt von [`server/supabase.sql`](server/supabase.sql) ausführen.
+3. Unter **Project Settings → API** die *Project URL* und den *Publishable key* (bzw. *anon public*) in [`config.js`](config.js) eintragen.
+4. In der App unter **Crew → Crew starten** einen Einladungslink erzeugen und an alle schicken.
+
+Der Crew-Code im Link ist der Schlüssel zu euren Daten: nur an die Crew weitergeben.
 
 ## Lokal starten
 

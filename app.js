@@ -1,4 +1,4 @@
-/* Wandbuch – Boulder auf der eigenen Wand. Alles lokal (IndexedDB), kein Login. */
+/* Wandbuch – Boulder auf der eigenen Wand. Lokal (IndexedDB) mit optionaler Crew-Synchronisation, kein Login. */
 'use strict';
 {
 // ---------- Konstanten ----------
@@ -80,7 +80,7 @@ function kvSet(k, v) {
 
 // ---------- Zustand ----------
 const S = { wall: null, boulders: [], users: [], sends: [], me: null };
-const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends });
+const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends }).then(() => syncSoon());
 const saveMe = () => kvSet('me', S.me);
 const user = id => S.users.find(u => u.id === id);
 const boulder = id => S.boulders.find(b => b.id === id);
@@ -773,6 +773,7 @@ window.addEventListener('popstate', () => { if (route.boulder || route.edit) go(
 let updateReady = false;
 function render() {
   if (updateReady && !route.edit) return location.reload();
+  SY.renderLater = false;
   active?.destroy(); active = null;
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
@@ -804,7 +805,7 @@ async function changeWall() {
   if (S.boulders.length && !await ask('Neues Wandfoto?', 'Die markierten Griffe der bestehenden Boulder passen nur, wenn das neue Foto genau gleich ausgerichtet ist.', 'Foto ersetzen', true)) return;
   const data = await fileToWallData(f);
   S.wall = { image: data, updated: Date.now() };
-  await kvSet('wall', S.wall);
+  await kvSet('wall', S.wall); syncSoon();
   await setWallImage(data);
   if (S.boulders.length) { S.boulders.forEach(b => b.thumb = makeThumb(b.holds)); await saveData(); }
   toast('Wandfoto gespeichert');
@@ -1042,9 +1043,19 @@ function renderCrew(v) {
     <button class="btn ghost wide" id="add">+ Person hinzufügen</button></div>
     <h3 style="margin:28px 0 10px;font-size:20px">Wand</h3>
     <div class="box"><img class="walltn" src="${W.img.src}" alt="Wandfoto"><button class="btn" id="wall">Wandfoto ersetzen</button></div>
-    <h3 style="margin:28px 0 10px;font-size:20px">Daten</h3>
+    <h3 style="margin:28px 0 10px;font-size:20px">Synchronisation</h3>
+    <div class="box sync">
+      <p class="syncline"><i class="dot ${SY.crew && SYNC_CFG ? 'on' : ''}"></i><span id="syncState"></span></p>
+      ${!SYNC_CFG ? '' : SY.crew
+        ? `<p>Alle Geräte in eurer Crew sehen dieselben Boulder, Personen und Stempel. Neue Leute holst du mit dem Einladungslink dazu.</p>
+           <button class="btn pri" id="inv">Einladungslink teilen</button>
+           <div class="row"><button class="btn ghost" id="snow">Jetzt abgleichen</button><button class="btn ghost" id="sleave">Crew verlassen</button></div>`
+        : `<p>Starte eine Crew und schick den Einladungslink an alle. Danach gleichen sich eure Geräte automatisch ab. Wer schon einen Link bekommen hat, öffnet einfach den Link.</p>
+           <button class="btn pri" id="snew">Crew starten</button>`}
+    </div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Backup</h3>
     <div class="box">
-      <p>Alles wird nur auf diesem Gerät gespeichert. Mit Export und Import könnt ihr Boulder und Stempel zwischen Geräten austauschen. Beim Import werden die Daten zusammengeführt.</p>
+      <p>Sicherung als Datei. Beim Import werden die Daten zusammengeführt.</p>
       <div class="row"><button class="btn" id="exp">Exportieren</button><button class="btn" id="imp">Importieren</button></div>
     </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Als App installieren</h3>
@@ -1054,6 +1065,18 @@ function renderCrew(v) {
   $('#wall', v).onclick = changeWall;
   $('#exp', v).onclick = exportData;
   $('#imp', v).onclick = importData;
+  syncStatus();
+  $('#snew', v)?.addEventListener('click', async () => {
+    await syncJoin(newCrewCode()); render();
+    if (SY.err) return toast(SY.err);
+    await shareInvite();
+  });
+  $('#inv', v)?.addEventListener('click', shareInvite);
+  $('#snow', v)?.addEventListener('click', async () => { $('#syncState').textContent = 'Wird abgeglichen …'; await syncNow(); toast(SY.err || 'Alles synchron'); });
+  $('#sleave', v)?.addEventListener('click', async () => {
+    if (!await ask('Crew verlassen?', 'Dieses Gerät gleicht sich dann nicht mehr ab. Die Daten hier bleiben erhalten. Mit dem Einladungslink kommst du jederzeit wieder rein.', 'Verlassen', true)) return;
+    await syncLeave(); render();
+  });
 }
 function exportData() {
   const data = { app: 'wandbuch', version: 1, exported: Date.now(), wall: S.wall, boulders: S.boulders, users: S.users, sends: S.sends };
@@ -1081,17 +1104,206 @@ async function importData() {
   toast('Import fertig'); renderMe(); render();
 }
 
+// ---------- Synchronisation ----------
+// Alle Geräte einer Crew teilen sich einen Crew-Code (steht im Einladungslink).
+// Jeder Datensatz (Person, Boulder, Send, Wandfoto) wird einzeln abgeglichen; die neuere Änderung gewinnt.
+const SYNC_CFG = window.WANDBUCH_SYNC && window.WANDBUCH_SYNC.url && window.WANDBUCH_SYNC.key ? window.WANDBUCH_SYNC : null;
+const SY = { crew: null, cursor: 0, snap: {}, busy: null, again: false, last: 0, err: '', timer: 0, renderLater: false };
+const PART = 300000; // Wandfoto in Stücke à 300 kB
+
+// gleiche Daten -> gleicher Text, egal in welcher Reihenfolge die Felder stehen (die Datenbank sortiert sie um)
+function stableStr(v) {
+  if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}';
+  return JSON.stringify(v ?? null);
+}
+function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; }
+
+function syncRecords() {
+  const m = new Map();
+  for (const u of S.users) m.set('user:' + u.id, u);
+  for (const b of S.boulders) { const { thumb, ...rest } = b; m.set('boulder:' + b.id, rest); }
+  for (const s of S.sends) m.set('send:' + s.id, s);
+  if (S.wall?.image) {
+    const img = S.wall.image, n = Math.ceil(img.length / PART), u = S.wall.updated || 0;
+    m.set('wall', { updated: u, parts: n });
+    for (let i = 0; i < n; i++) m.set(`wallpart:${u}:${i}`, { s: img.slice(i * PART, (i + 1) * PART) });
+  }
+  return m;
+}
+const recHash = (k, d) => k.startsWith('wallpart:') ? k : hashStr(stableStr(d));
+
+async function syncRpc(fn, body) {
+  const h = { apikey: SYNC_CFG.key, 'Content-Type': 'application/json' };
+  if (SYNC_CFG.key.startsWith('eyJ')) h.Authorization = 'Bearer ' + SYNC_CFG.key; // alte Supabase-Schlüssel (JWT)
+  const r = await fetch(SYNC_CFG.url.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, { method: 'POST', headers: h, body: JSON.stringify(body), cache: 'no-store' });
+  if (!r.ok) throw new Error('Server antwortet mit ' + r.status);
+  return r.status === 204 ? null : r.json();
+}
+const saveSync = () => kvSet('sync', { crew: SY.crew, cursor: SY.cursor, snap: SY.snap });
+
+async function syncPush() {
+  const local = syncRecords(), out = [], now = Date.now();
+  for (const [k, d] of local) {
+    const h = recHash(k, d), o = SY.snap[k];
+    if (!o || o.del || o.h !== h) out.push({ k, data: d, upd: Math.max(now, (o?.upd || 0) + 1), h });
+  }
+  const wallU = S.wall?.updated || 0;
+  for (const k in SY.snap) if (!SY.snap[k].del && !local.has(k) && !(k.startsWith('wallpart:') && +k.split(':')[1] >= wallU)) out.push({ k, data: null, del: true, upd: Math.max(now, SY.snap[k].upd + 1) });
+  // in Paketen bis ca. 900 kB hochladen
+  let batch = [], size = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    await syncRpc('wandbuch_push', { p_crew: SY.crew, p_rows: batch.map(({ h, ...r }) => r) });
+    for (const r of batch) SY.snap[r.k] = r.del ? { del: true, upd: r.upd } : { h: r.h, upd: r.upd };
+    batch = []; size = 0; await saveSync();
+  };
+  for (const r of out) {
+    const len = r.data?.s ? r.data.s.length : 2000;
+    if (size + len > 900000) await flush();
+    batch.push(r); size += len;
+  }
+  await flush();
+  return out.length;
+}
+
+async function syncPull() {
+  const rows = [];
+  for (;;) {
+    const page = await syncRpc('wandbuch_pull', { p_crew: SY.crew, p_since: SY.cursor, p_limit: 200 });
+    rows.push(...page);
+    if (page.length) SY.cursor = page[page.length - 1].seq;
+    if (page.length < 200) break;
+  }
+  if (!rows.length) return 0;
+  const local = syncRecords();
+  const unsynced = k => { const d = local.get(k), o = SY.snap[k]; return d ? !o || o.del || o.h !== recHash(k, d) : !!(o && !o.del); };
+  let changed = 0, wallRow = null; const parts = new Map();
+  for (const r of rows) {
+    if (r.k.startsWith('wallpart:')) { if (!r.del) parts.set(r.k, r.data.s); SY.snap[r.k] = r.del ? { del: true, upd: r.upd } : { h: r.k, upd: r.upd }; continue; }
+    if (unsynced(r.k)) continue; // lokale Änderung ist noch unterwegs und gewinnt
+    const [kind, id] = r.k.split(/:(.*)/s);
+    SY.snap[r.k] = r.del ? { del: true, upd: r.upd } : { h: recHash(r.k, r.data), upd: r.upd };
+    if (kind === 'wall') { if (!r.del) wallRow = r.data; continue; }
+    const list = kind === 'user' ? 'users' : kind === 'boulder' ? 'boulders' : kind === 'send' ? 'sends' : null;
+    if (!list) continue;
+    const i = S[list].findIndex(x => x.id === id);
+    if (r.del) { if (i >= 0) { S[list].splice(i, 1); changed++; } continue; }
+    const rec = { ...r.data };
+    if (kind === 'boulder' && i >= 0) rec.thumb = S[list][i].thumb;
+    if (i >= 0) S[list][i] = rec; else S[list].push(rec);
+    changed++;
+  }
+  // neues Wandfoto zusammensetzen (Stücke können auch schon früher gekommen sein)
+  if (wallRow && (wallRow.updated || 0) !== (S.wall?.updated || 0)) {
+    const got = [];
+    for (let i = 0; i < wallRow.parts; i++) got.push(parts.get(`wallpart:${wallRow.updated}:${i}`) ?? SY.parts?.get(`wallpart:${wallRow.updated}:${i}`));
+    if (got.every(x => typeof x === 'string')) {
+      S.wall = { image: got.join(''), updated: wallRow.updated };
+      await kvSet('wall', S.wall);
+      try { await setWallImage(S.wall.image); } catch (e) {}
+      S.boulders.forEach(b => b.thumb = null); changed++;
+    } else { SY.parts = new Map([...(SY.parts || []), ...parts]); delete SY.snap.wall; } // beim nächsten Mal nochmal
+  }
+  if (W.img) S.boulders.forEach(b => { if (!b.thumb) b.thumb = makeThumb(b.holds); });
+  // pro Person und Boulder nur ein Send (der frühere gewinnt)
+  const seen = new Map();
+  S.sends.sort((a, b) => a.date - b.date);
+  S.sends = S.sends.filter(s => { const k = s.userId + '|' + s.boulderId; if (seen.has(k) || !user(s.userId) || !boulder(s.boulderId)) return false; seen.set(k, 1); return true; });
+  if (S.me && !user(S.me)) { S.me = null; saveMe(); }
+  await kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends });
+  await saveSync();
+  return changed;
+}
+
+function syncNow() {
+  if (!SYNC_CFG || !SY.crew) return Promise.resolve();
+  if (SY.busy) { SY.again = true; return SY.busy; }
+  SY.busy = (async () => {
+    let changed = 0;
+    try {
+      do {
+        SY.again = false;
+        await syncPush();
+        changed += await syncPull();
+        await syncPush(); // z. B. aufgeräumte doppelte Sends
+      } while (SY.again);
+      SY.last = Date.now(); SY.err = '';
+    } catch (e) { SY.detail = String(e.message || e); SY.err = navigator.onLine === false ? 'Offline – wird nachgeholt' : 'Keine Verbindung zum Server'; }
+    SY.busy = null;
+    if (changed) { renderMe(); if (route.edit || dlg.open) SY.renderLater = true; else render(); if (W.img && !S.me && S.users.length && !dlg.open) chooseMe(); }
+    syncStatus();
+  })();
+  return SY.busy;
+}
+function syncSoon() { if (!SYNC_CFG || !SY.crew) return; clearTimeout(SY.timer); SY.timer = setTimeout(syncNow, 600); }
+
+function syncStatusText() {
+  if (!SYNC_CFG) return 'Synchronisation ist noch nicht eingerichtet.';
+  if (!SY.crew) return 'Aus – Daten bleiben nur auf diesem Gerät.';
+  if (SY.busy && !SY.last) return 'Wird abgeglichen …';
+  if (SY.err) return SY.err;
+  if (!SY.last) return 'Verbunden';
+  const s = Math.round((Date.now() - SY.last) / 1000);
+  return 'Synchron · ' + (s < 60 ? 'gerade eben' : s < 3600 ? `vor ${Math.round(s / 60)} min` : 'vor längerer Zeit');
+}
+function syncStatus() { const el = $('#syncState'); if (el) { el.textContent = syncStatusText(); el.classList.toggle('bad', !!SY.err); } }
+
+const newCrewCode = () => [...crypto.getRandomValues(new Uint8Array(20))].map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+const inviteLink = () => location.origin + location.pathname + '#crew=' + SY.crew;
+async function syncJoin(code) {
+  SY.crew = code; SY.cursor = 0; SY.snap = {}; SY.last = 0; SY.err = ''; delete SY.parts;
+  await saveSync(); syncStatus();
+  await syncNow();
+}
+async function syncLeave() {
+  SY.crew = null; SY.cursor = 0; SY.snap = {}; SY.last = 0; delete SY.parts;
+  await saveSync();
+}
+async function shareInvite() {
+  const url = inviteLink();
+  try { if (navigator.share) { await navigator.share({ title: 'Wandbuch', text: 'Komm in unsere Wandbuch-Crew:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('Einladungslink kopiert'); }
+  catch (e) { await openDialog(`<h3>Einladungslink</h3><p>Kopiere den Link und schick ihn an deine Crew:</p><input type="text" readonly value="${esc(url)}" style="width:100%"><div class="acts"><button type="button" class="btn pri" data-ok>Fertig</button></div>`, (d, done) => { $('input', d).select(); $('[data-ok]', d).onclick = () => done(true); }); }
+}
+// Einladungslink geöffnet (#crew=…)
+async function syncFromLink() {
+  const m = location.hash.match(/crew=([a-z0-9]{16,64})/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!SYNC_CFG) return toast('Synchronisation ist in dieser Version nicht eingerichtet');
+  if (SY.crew === m[1]) return syncNow();
+  const has = S.boulders.length || S.users.length;
+  const msg = SY.crew ? 'Dieses Gerät wechselt in die neue Crew. Deine Daten hier werden mit der Crew zusammengeführt.'
+    : has ? 'Deine Boulder und Personen auf diesem Gerät werden mit der Crew zusammengeführt.' : 'Boulder, Personen und Stempel der Crew werden auf dieses Gerät geholt.';
+  if (!await ask('Crew beitreten?', msg, 'Beitreten')) return;
+  toast('Crew wird geladen …');
+  await syncJoin(m[1]);
+  toast(SY.err ? SY.err : 'Du bist jetzt in der Crew');
+}
+async function syncInit() {
+  const st = await kvGet('sync');
+  if (st?.crew) Object.assign(SY, { crew: st.crew, cursor: st.cursor || 0, snap: st.snap || {} });
+  if (!SYNC_CFG) return;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+  addEventListener('online', () => syncNow());
+  addEventListener('hashchange', syncFromLink);
+  setInterval(() => { if (!document.hidden) syncNow(); syncStatus(); }, 15000);
+}
+
 // ---------- Start ----------
-if (location.search.includes('debug')) { window.__wv = () => active; window.__detect = detectHold; window.__sam = samDetect; window.__samS = SAM; }
+if (location.search.includes('debug')) { Object.assign(window, { __S: S, __W: W, __SY: SY, __syncNow: syncNow, __saveData: saveData, __invite: inviteLink }); window.__wv = () => active; window.__detect = detectHold; window.__sam = samDetect; window.__samS = SAM; }
 (async () => {
   idb = await openDB();
   const [wall, data, me] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me')]);
   if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [] });
   S.me = me && S.users.some(u => u.id === me) ? me : null;
   if (wall?.image) { S.wall = wall; try { await setWallImage(wall.image); } catch (e) { S.wall = null; } }
+  await syncInit();
   renderMe(); render();
+  if (location.hash.includes('crew=')) await syncFromLink(); else syncNow();
   if (W.img && !S.users.length) { const u = await editPerson(); if (u) { S.me = u.id; saveMe(); renderMe(); render(); } }
-  else if (W.img && !S.me) chooseMe();
+  else if (W.img && !S.me && !dlg.open) chooseMe();
 })();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
