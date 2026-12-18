@@ -634,6 +634,18 @@ function pickFile(input) {
 }
 
 
+// ---------- iPhone-Vollbild ----------
+// Als Home-Bildschirm-App meldet iOS eine zu kleine Höhe, unten bleibt ein Streifen frei.
+// Dort die echte Bildschirmhöhe nehmen.
+function fixIosHeight() {
+  if (!navigator.standalone) return;
+  const land = matchMedia('(orientation: landscape)').matches;
+  const h = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+  if (h > innerHeight) document.documentElement.style.setProperty('--app-h', h + 'px');
+  else document.documentElement.style.removeProperty('--app-h');
+}
+fixIosHeight(); addEventListener('resize', fixIosHeight); addEventListener('orientationchange', () => setTimeout(fixIosHeight, 300));
+
 // ---------- Haptik ----------
 // Android: Vibration-API. iPhone (Safari ab iOS 18): Umschalten eines versteckten Schalters löst ein kurzes Klopfen aus.
 const IOS_SWITCH = (() => {
