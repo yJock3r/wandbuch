@@ -14,17 +14,12 @@ button{cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 h1,h2,h3{margin:0;line-height:1.1;letter-spacing:-.01em}
 
-#app{height:var(--app-h,100%);display:grid;grid-template-rows:auto 1fr auto}
+#app{height:var(--app-h,100%);display:grid;grid-template-rows:auto 1fr}
 #top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(10px + var(--safe-t)) 16px 10px;background:var(--bg)}
 #brand{font-size:24px;font-weight:800;font-style:italic;letter-spacing:-.02em}
 #brand::after{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-left:4px}
 .me{display:flex;align-items:center;gap:8px;padding:4px 12px 4px 4px;border-radius:99px;background:var(--panel);min-height:44px;font-weight:600;font-size:15px}
-#view{overflow-y:auto;overscroll-behavior:contain;padding:0 16px 24px;position:relative}
-#tabs{display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
-#tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font-size:12px;font-weight:600;color:var(--mute);min-height:56px}
-#tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-#tabs .on{color:var(--ink)}
-#tabs .on svg{stroke:var(--accent)}
+#view{overflow-y:auto;overscroll-behavior:contain;padding:0 16px calc(104px + var(--safe-b));position:relative}
 body.full #top,body.full #tabs{display:none}
 body.full #app{grid-template-rows:1fr}
 body.full #view{padding:0;overflow:hidden}
@@ -64,7 +59,7 @@ body.full #view{padding:0;overflow:hidden}
 .card h3{font-size:18px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .sub{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px}
 .card .mini-stamp{position:absolute;top:10px;right:10px;transform:rotate(-12deg)}
-.fab{position:sticky;bottom:12px;z-index:3;margin:18px 0 0 auto;display:flex;box-shadow:0 8px 24px #0008}
+.fab{position:sticky;bottom:calc(100px + var(--safe-b));z-index:3;margin:18px 0 0 auto;display:flex;box-shadow:0 8px 24px #0008}
 .empty{padding:40px 8px;text-align:center;color:var(--mute)}
 .empty h3{color:var(--ink);font-size:22px;margin-bottom:6px}
 
@@ -198,7 +193,6 @@ dialog::backdrop{background:#000a}
 /* Druck-Feedback */
 button,.chip,[data-b]{transition:transform .09s ease,filter .09s ease;-webkit-tap-highlight-color:transparent}
 button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);filter:brightness(1.25)}
-#tabs button:active{transform:scale(.9)}
 /* Boulder-Vollbild */
 .bview{height:100%;background:#0c0c0d}
 .bwall{position:relative;height:100%;overflow:hidden;touch-action:none}
@@ -235,3 +229,41 @@ button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);f
 #syncState.bad{color:var(--project)}
 .box.sync .row{flex-wrap:nowrap}.box.sync .row .btn{flex:1 1 0;padding:0 10px}
 .dl .err{color:var(--project);font-size:14px;margin:0}
+
+/* ---------- Liquid Glass ---------- */
+:root{
+  --glass-bg:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.05));
+  --glass-edge:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 0 rgba(255,255,255,.06),inset 0 0 0 1px rgba(255,255,255,.10);
+  --glass-shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.25);
+}
+.lg,#tabs,.icon-btn.glass,.bbar .bcard{background:var(--glass-bg);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:var(--glass-edge),var(--glass-shadow)}
+
+/* schwebende Tab-Leiste */
+#tabs{--i:0;position:fixed;z-index:20;left:50%;bottom:calc(14px + var(--safe-b));transform:translateX(-50%);width:min(300px,calc(100vw - 48px));height:64px;padding:6px;border-radius:999px;display:grid;grid-template-columns:repeat(3,1fr);background-color:rgba(28,29,33,.55)}
+#tabs .ind{position:absolute;top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/3);border-radius:999px;transform:translateX(calc(var(--i)*100%));
+  background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.08));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.12),0 4px 14px rgba(0,0,0,.3);
+  transition:transform .5s cubic-bezier(.34,1.45,.5,1);pointer-events:none}
+#tabs button{position:relative;z-index:1;display:grid;place-items:center;align-content:center;gap:1px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.01em;color:rgba(255,255,255,.55);transition:color .3s,transform .2s}
+#tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;transition:transform .45s cubic-bezier(.34,1.6,.5,1),stroke .3s}
+#tabs .on{color:#fff}
+#tabs .on svg{stroke:var(--accent);transform:translateY(-1px) scale(1.12)}
+#tabs button:active{transform:scale(.92);filter:none}
+body.full #tabs{display:none}
+
+/* Inhalt gleitet beim Tab-Wechsel herein */
+@keyframes in-r{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes in-l{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
+#view.in-r>*{animation:in-r .35s cubic-bezier(.2,.8,.2,1) both}
+#view.in-l>*{animation:in-l .35s cubic-bezier(.2,.8,.2,1) both}
+
+/* Boulder-Ansicht: Glas statt dunkler Verläufe */
+.btop{background:none;padding-bottom:0}
+.btop h2{display:inline-block;flex:0 1 auto;margin:0 auto;padding:8px 16px;border-radius:999px;font-size:16px;text-shadow:none;background:var(--glass-bg);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:var(--glass-edge),var(--glass-shadow);background-color:rgba(28,29,33,.45)}
+.icon-btn.glass{border-radius:999px;background-color:rgba(28,29,33,.45)}
+.bbar{background:none;padding:0 12px calc(12px + var(--safe-b))}
+.bbar .bcard{flex:1;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:28px;background-color:rgba(28,29,33,.5)}
+.bbar .rule{background:rgba(255,107,91,.14)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+.bbar .grade{background:color-mix(in srgb,var(--g) 24%,transparent)}
+.bset{text-shadow:none}
+.sendit{border-radius:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 18px color-mix(in srgb,var(--accent) 45%,transparent)}
+@media (prefers-reduced-motion:reduce){#tabs .ind,#tabs svg{transition:none}}

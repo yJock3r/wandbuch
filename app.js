@@ -763,7 +763,15 @@ function renderMe() {
 // ---------- Navigation ----------
 let route = { tab: 'boulders' }, filter = { grade: 'all', open: false };
 let active = null; // aktive WallView
-function go(r) { route = r; render(); $('#view').scrollTop = 0; }
+const TABS = ['boulders', 'board', 'crew'];
+function go(r) {
+  const from = TABS.indexOf(route.tab), to = TABS.indexOf(r.tab), tabSwitch = !route.edit && !route.boulder && !r.edit && !r.boulder && from !== to;
+  route = r; render(); $('#view').scrollTop = 0;
+  // Inhalt gleitet aus der Richtung des neuen Tabs herein
+  if (tabSwitch && from >= 0 && to >= 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const v = $('#view'); v.classList.remove('in-l', 'in-r'); void v.offsetWidth; v.classList.add(to > from ? 'in-r' : 'in-l');
+  }
+}
 $$('#tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
 $('#meBtn').onclick = chooseMe;
 // Zurück: nutzt den Browser-Verlauf, wenn die App selbst einen Eintrag angelegt hat, sonst direkt zur Liste
@@ -778,6 +786,7 @@ function render() {
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === route.tab));
+  $('#tabs').style.setProperty('--i', Math.max(0, TABS.indexOf(route.tab)));
   const v = $('#view');
   if (!W.img) return renderOnboarding(v);
   if (route.edit) return renderEditor(v);
@@ -859,7 +868,7 @@ function renderDetail(v) {
         <button class="icon-btn glass" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       </div>
       ${mine && justSent === b.id ? `<div class="bstamp"><span class="thump">${stampHtml(mine.date, b.grade, "big")}</span></div>` : ''}
-    <div class="bbar">
+    <div class="bbar"><div class="bcard">
       <div class="binfo">
         <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${pts}</span>
           ${setter ? `<span class="bset">${avatar(setter, 22)}<span>gesetzt von <b>${esc(setter.name)}</b></span></span>` : ''}</div>
@@ -868,7 +877,7 @@ function renderDetail(v) {
       ${mine
         ? `<button class="sendit done" id="unsend" aria-label="Send entfernen">${stampHtml(mine.date, b.grade)}</button>`
         : `<button class="sendit" id="send">Send it<small>${n ? `${n} ${n === 1 ? 'Send' : 'Sends'}` : `+${pts}`}</small></button>`}
-    </div>
+    </div></div>
     </div>
   </div>`;
   justSent = null;
