@@ -737,7 +737,9 @@ $('#meBtn').onclick = chooseMe;
 function back() { if (history.state && history.state.w) history.back(); else go({ tab: 'boulders' }); }
 window.addEventListener('popstate', () => { if (route.boulder || route.edit) go({ tab: 'boulders' }); });
 
+let updateReady = false;
 function render() {
+  if (updateReady && !route.edit) return location.reload();
   active?.destroy(); active = null;
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
@@ -1060,6 +1062,14 @@ if (location.search.includes('debug')) { window.__wv = () => active; window.__de
 })();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+  try {
+    // Updates: beim Zurückkehren in die App nach neuer Version schauen und sie dann direkt laden
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+    let had = !!navigator.serviceWorker.controller;
+    const reload = () => { if (route.edit) { updateReady = true; return; } location.reload(); }; // nie mitten im Editor neu laden
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) reload(); had = true; });
+  } catch (e) {}
 }
 }

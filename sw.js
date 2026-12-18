@@ -1,10 +1,10 @@
 // Offline-Cache. Version erhöhen, wenn sich Dateien ändern.
-const CACHE = 'wandbuch-v8';
+const CACHE = 'wandbuch-v9';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sam-worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 // Große, unveränderliche Dateien (KI-Modell, Laufzeit): einmal laden, dann aus dem Cache
 const BIG = /\/(models|vendor)\//;
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'wandbuch-big').map(k => caches.delete(k)))));
   self.clients.claim();
@@ -34,6 +34,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   // Netzwerk zuerst (damit Updates ankommen), offline aus dem Cache
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return isolate(r); })
+  // no-cache: am Server nachfragen statt bis zu 10 Minuten alten Browser-Cache zu nehmen
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return isolate(r); })
     .catch(() => caches.match(e.request).then(r => isolate(r || null) || caches.match('index.html').then(isolate))));
 });
