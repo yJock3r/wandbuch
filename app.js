@@ -795,8 +795,10 @@ function renderOnboarding(v) {
     <h2>Eure Wand.<br>Eure Boulder.</h2>
     <p>Mach ein Foto von der ganzen Wand, möglichst frontal und gut ausgeleuchtet. Danach tippst du Griffe an und baust Boulder.</p>
     <button class="btn pri wide" id="up">Wandfoto wählen</button>
+    ${SYNC_CFG ? '<button class="btn wide" id="join">Einladung zu einer Crew eingeben</button>' : ''}
     <button class="btn ghost wide" id="imp">Backup importieren</button>
   </div>`;
+  $('#join', v)?.addEventListener('click', enterInvite);
   $('#up', v).onclick = changeWall;
   $('#imp', v).onclick = importData;
 }
@@ -1050,8 +1052,8 @@ function renderCrew(v) {
         ? `<p>Alle Geräte in eurer Crew sehen dieselben Boulder, Personen und Stempel. Neue Leute holst du mit dem Einladungslink dazu.</p>
            <button class="btn pri" id="inv">Einladungslink teilen</button>
            <div class="row"><button class="btn ghost" id="snow">Jetzt abgleichen</button><button class="btn ghost" id="sleave">Crew verlassen</button></div>`
-        : `<p>Starte eine Crew und schick den Einladungslink an alle. Danach gleichen sich eure Geräte automatisch ab. Wer schon einen Link bekommen hat, öffnet einfach den Link.</p>
-           <button class="btn pri" id="snew">Crew starten</button>`}
+        : `<p>Starte eine Crew und schick den Einladungslink an alle. Danach gleichen sich eure Geräte automatisch ab. Hast du schon einen Link bekommen, tippe auf „Einladung eingeben“ und füge ihn ein.</p>
+           <div class="row"><button class="btn pri" id="snew">Crew starten</button><button class="btn" id="sjoin">Einladung eingeben</button></div>`}
     </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Backup</h3>
     <div class="box">
@@ -1072,6 +1074,7 @@ function renderCrew(v) {
     await shareInvite();
   });
   $('#inv', v)?.addEventListener('click', shareInvite);
+  $('#sjoin', v)?.addEventListener('click', enterInvite);
   $('#snow', v)?.addEventListener('click', async () => { $('#syncState').textContent = 'Wird abgeglichen …'; await syncNow(); toast(SY.err || 'Alles synchron'); });
   $('#sleave', v)?.addEventListener('click', async () => {
     if (!await ask('Crew verlassen?', 'Dieses Gerät gleicht sich dann nicht mehr ab. Die Daten hier bleiben erhalten. Mit dem Einladungslink kommst du jederzeit wieder rein.', 'Verlassen', true)) return;
@@ -1262,24 +1265,50 @@ async function syncLeave() {
 }
 async function shareInvite() {
   const url = inviteLink();
-  try { if (navigator.share) { await navigator.share({ title: 'Wandbuch', text: 'Komm in unsere Wandbuch-Crew:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { if (navigator.share) { await navigator.share({ title: 'Wandbuch', text: 'Komm in unsere Wandbuch-Crew! Link öffnen – oder in der installierten App unter Crew → „Einladung eingeben“ einfügen:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('Einladungslink kopiert'); }
   catch (e) { await openDialog(`<h3>Einladungslink</h3><p>Kopiere den Link und schick ihn an deine Crew:</p><input type="text" readonly value="${esc(url)}" style="width:100%"><div class="acts"><button type="button" class="btn pri" data-ok>Fertig</button></div>`, (d, done) => { $('input', d).select(); $('[data-ok]', d).onclick = () => done(true); }); }
 }
+// Einladungslink geöffnet (#crew=…)
 // Einladungslink geöffnet (#crew=…)
 async function syncFromLink() {
   const m = location.hash.match(/crew=([a-z0-9]{16,64})/);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
+  await syncJoinCode(m[1]);
+}
+const crewCodeFrom = t => { t = String(t || '').trim().toLowerCase(); return (t.match(/crew=([a-z0-9]{16,64})/) || t.match(/^([a-z0-9]{16,64})$/) || [])[1] || null; };
+async function syncJoinCode(code) {
   if (!SYNC_CFG) return toast('Synchronisation ist in dieser Version nicht eingerichtet');
-  if (SY.crew === m[1]) return syncNow();
+  if (SY.crew === code) { toast('Du bist schon in dieser Crew'); return syncNow(); }
   const has = S.boulders.length || S.users.length;
   const msg = SY.crew ? 'Dieses Gerät wechselt in die neue Crew. Deine Daten hier werden mit der Crew zusammengeführt.'
     : has ? 'Deine Boulder und Personen auf diesem Gerät werden mit der Crew zusammengeführt.' : 'Boulder, Personen und Stempel der Crew werden auf dieses Gerät geholt.';
   if (!await ask('Crew beitreten?', msg, 'Beitreten')) return;
   toast('Crew wird geladen …');
-  await syncJoin(m[1]);
+  await syncJoin(code);
   toast(SY.err ? SY.err : 'Du bist jetzt in der Crew');
+  if (!SY.err && W.img && !S.me && S.users.length) chooseMe();
+}
+// Einladung in der installierten App eingeben (Links öffnen sich sonst im Browser)
+async function enterInvite() {
+  const code = await openDialog(`<h3>Einladung eingeben</h3>
+    <p>Füge den Einladungslink ein, den du bekommen hast. Der Crew-Code allein geht auch.</p>
+    <input type="text" id="ic" placeholder="https://…#crew=… oder Code" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%">
+    <p class="err" id="ie" hidden>Darin ist kein gültiger Einladungslink.</p>
+    <div class="acts"><button type="button" class="btn ghost" id="ip" style="margin-right:auto">Einfügen</button><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Weiter</button></div>`,
+    (d, done) => {
+      const inp = $('#ic', d), err = $('#ie', d);
+      const go_ = () => { const c = crewCodeFrom(inp.value); if (c) done(c); else { err.hidden = false; inp.focus(); } };
+      inp.oninput = () => { err.hidden = true; if (crewCodeFrom(inp.value)) go_(); };
+      $('#ip', d).onclick = async () => { try { inp.value = await navigator.clipboard.readText(); inp.oninput(); } catch (e) { inp.focus(); toast('Lange auf das Feld tippen und „Einsetzen“ wählen'); } };
+      if (!navigator.clipboard?.readText) $('#ip', d).hidden = true;
+      $('[data-x]', d).onclick = () => done(null);
+      $('[data-ok]', d).onclick = go_;
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go_(); } };
+      setTimeout(() => inp.focus(), 50);
+    });
+  if (code) { await syncJoinCode(code); render(); }
 }
 async function syncInit() {
   const st = await kvGet('sync');

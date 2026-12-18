@@ -234,3 +234,4 @@ button:active:not(:disabled),.chip:active,[data-b]:active{transform:scale(.95);f
 .syncline .dot.on{background:var(--warmup);box-shadow:0 0 0 4px color-mix(in srgb,var(--warmup) 25%,transparent)}
 #syncState.bad{color:var(--project)}
 .box.sync .row{flex-wrap:nowrap}.box.sync .row .btn{flex:1 1 0;padding:0 10px}
+.dl .err{color:var(--project);font-size:14px;margin:0}
