@@ -126,7 +126,7 @@ async function setAdminPassword(title, text) {
 }
 async function checkAdmin(text) {
   const a = S.cfg?.admin;
-  if (!a) return setAdminPassword('Admin-Passwort festlegen', 'Es gibt noch kein Admin-Passwort. Leg jetzt eins fest – es wird ab dann vor jedem Löschen einer Person abgefragt, auf allen Geräten der Crew.');
+  if (!a) return setAdminPassword('Admin-Passwort festlegen', 'Es gibt noch kein Admin-Passwort. Leg jetzt eins fest – es wird ab dann vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut werden, auf allen Geräten der Crew.');
   const r = await pwDialog('Admin-Passwort', text, ['Passwort'], async ([pw]) => await pwHash(pw, a.salt) === a.hash ? null : 'Falsches Passwort');
   return !!r;
 }
@@ -943,7 +943,8 @@ async function planWallSwap(data, live) {
   dlg.oncancel = null; close(); await shown;
   if (!res?.ok) {
     const force = await ask('Wand nicht wiedererkannt', `Das neue Foto lässt sich nicht mit der alten Wand abgleichen. Ersetzt du es trotzdem, kommen alle ${live.length} Boulder unter „Abgebaut“.`, 'Trotzdem ersetzen', true);
-    return force ? { live, keep: [], gone: live, res: null } : null;
+    if (!force || !await checkAdmin(`Dabei kommen ${live.length === 1 ? "der Boulder" : `alle ${live.length} Boulder`} unter „Abgebaut“. Dafür brauchst du das Admin-Passwort.`)) return null;
+    return { live, keep: [], gone: live, res: null };
   }
   const byId = new Map(res.holds.map(h => [h.id, h]));
   const keep = [], gone = [];
@@ -958,7 +959,9 @@ async function planWallSwap(data, live) {
     <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Neue Wand übernehmen</button></div>`,
     (d, done) => { $('[data-x]', d).onclick = () => done(false); $('[data-ok]', d).onclick = () => done(true); });
   live.forEach(b => delete b._miss);
-  return ok ? { live, keep, gone, res } : null;
+  if (!ok) return null;
+  if (gone.length && !await checkAdmin(`${gone.length === 1 ? "Ein Boulder kommt" : `${gone.length} Boulder kommen`} unter „Abgebaut“. Dafür brauchst du das Admin-Passwort.`)) return null;
+  return { live, keep, gone, res };
 }
 function applyWallSwap(plan) {
   const holds = new Map((plan.res?.holds || []).map(h => [h.id, h])), pts = new Map((plan.res?.points || []).map(p => [p.id, p.p]));
@@ -1333,7 +1336,7 @@ function renderCrew(v) {
     </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Admin</h3>
     <div class="box">
-      <p>${S.cfg?.admin ? 'Ein Admin-Passwort ist gesetzt. Es wird vor dem Löschen einer Person abgefragt.' : 'Noch kein Admin-Passwort. Es wird beim ersten Löschen einer Person festgelegt – oder hier.'}</p>
+      <p>${S.cfg?.admin ? 'Ein Admin-Passwort ist gesetzt. Es wird vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut werden.' : 'Noch kein Admin-Passwort. Es wird beim ersten Mal festgelegt, wenn es gebraucht wird – oder hier.'}</p>
       <button class="btn" id="adm">${S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen'}</button>
     </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Backup</h3>
@@ -1359,7 +1362,7 @@ function renderCrew(v) {
   $('#exp', v).onclick = exportData;
   $('#adm', v).onclick = async () => {
     if (S.cfg?.admin && !await checkAdmin('Gib zuerst das bisherige Admin-Passwort ein.')) return;
-    if (await setAdminPassword(S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen', 'Wird vor dem Löschen einer Person abgefragt, auf allen Geräten der Crew.')) render();
+    if (await setAdminPassword(S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen', 'Wird vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut werden, auf allen Geräten der Crew.')) render();
   };
   $('#imp', v).onclick = importData;
   syncStatus();
