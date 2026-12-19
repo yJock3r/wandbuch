@@ -88,6 +88,30 @@ function kvSet(k, v) {
 const S = { wall: null, boulders: [], users: [], sends: [], me: null };
 const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends }).then(() => syncSoon());
 const saveMe = () => kvSet('me', S.me);
+
+// ---------- Farbgestaltung (pro Gerät) ----------
+const THEME_DEFAULT = '#1f4fbf';
+const THEME = { sync: false, color: THEME_DEFAULT };
+const saveTheme = () => kvSet('theme', { ...THEME });
+function hexHsl(hex) {
+  const n = parseInt(String(hex).replace('#', '').padEnd(6, '0').slice(0, 6), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l];
+  const sat = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, sat, l];
+}
+const hsl = (h, s, l) => `hsl(${h.toFixed(1)} ${(clamp(s, 0, 1) * 100).toFixed(1)}% ${(clamp(l, 0, 1) * 100).toFixed(1)}%)`;
+function themeBase() { const u = THEME.sync && user(S.me); return u?.color || THEME.color || THEME_DEFAULT; }
+function applyTheme() {
+  const [h, s0, l0] = hexHsl(themeBase());
+  const sat = s0 < .12 ? s0 : clamp(s0, .45, .85), l = clamp(l0, .3, .45); // kräftig genug für weiße Schrift
+  const r = document.documentElement.style;
+  r.setProperty('--accent', hsl(h, sat, l));
+  r.setProperty('--accent-top', hsl(h, sat, l + .07));
+  r.setProperty('--accent-bot', hsl(h, sat, l - .07));
+  r.setProperty('--accent-hi', hsl(h, Math.min(1, sat + .1), Math.max(.7, l0)));
+}
 const user = id => S.users.find(u => u.id === id);
 const boulder = id => S.boulders.find(b => b.id === id);
 const sendOf = (uid_, bid) => S.sends.find(s => s.userId === uid_ && s.boulderId === bid);
@@ -794,6 +818,7 @@ let updateReady = false;
 function render() {
   if (updateReady && !route.edit) return location.reload();
   SY.renderLater = false;
+  applyTheme();
   active?.destroy(); active = null;
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
@@ -1149,6 +1174,12 @@ function renderCrew(v) {
       return `<button class="person" data-u="${u.id}">${avatar(u, 44)}<span class="n">${esc(u.name)}<span>${n} Sends · ${set} geschraubt</span></span>${u.id === S.me ? '<span class="tag">Ich</span>' : ''}</button>`;
     }).join('')}
     <button class="btn ghost wide" id="add">+ Person hinzufügen</button></div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Farbe der App</h3>
+    <div class="box theme">
+      <label class="check"><input type="checkbox" id="tsync" ${THEME.sync ? 'checked' : ''}><span>Mit meiner Avatarfarbe synchronisieren</span></label>
+      <div class="swatches ${THEME.sync ? 'off' : ''}" id="tsw">${[THEME_DEFAULT, ...COLORS].map(c => `<button type="button" data-tc="${c}" style="background:${c}" class="${!THEME.sync && c === THEME.color ? 'on' : ''}" aria-label="Farbe ${c}"></button>`).join('')}<label class="cpick ${THEME.sync || [THEME_DEFAULT, ...COLORS].includes(THEME.color) ? '' : 'on'}" aria-label="Eigene Farbe" style="--c:${esc(THEME.color)}"><input type="color" id="tpc" value="${esc(THEME.color)}"></label></div>
+      <p class="hint">Gilt nur auf diesem Gerät.</p>
+    </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Wand</h3>
     <div class="box"><img class="walltn" src="${W.img.src}" alt="Wandfoto"><button class="btn" id="wall">Wandfoto ersetzen</button></div>
     <h3 style="margin:28px 0 10px;font-size:20px">Synchronisation</h3>
@@ -1171,6 +1202,16 @@ function renderCrew(v) {
   $$('[data-u]', v).forEach(b => b.onclick = async () => { await editPerson(user(b.dataset.u)); renderMe(); render(); });
   $('#add', v).onclick = async () => { const u = await editPerson(); if (u && !S.me) { S.me = u.id; saveMe(); } renderMe(); render(); };
   $('#wall', v).onclick = changeWall;
+  const setTheme = (c, el) => {
+    if (c) THEME.color = c;
+    $$('[data-tc]', v).forEach(x => x.classList.toggle('on', !THEME.sync && x === el));
+    const cp = $('.cpick', $('#tsw', v)); cp.classList.toggle('on', !THEME.sync && !el); cp.style.setProperty('--c', THEME.color);
+    $('#tsw', v).classList.toggle('off', THEME.sync);
+    saveTheme(); applyTheme();
+  };
+  $('#tsync', v).onchange = e => { THEME.sync = e.target.checked; const el = $$('[data-tc]', v).find(x => x.dataset.tc === THEME.color); setTheme(null, el || null); };
+  $$('[data-tc]', v).forEach(b => b.onclick = () => setTheme(b.dataset.tc, b));
+  $('#tpc', v).oninput = e => setTheme(e.target.value, null);
   $('#exp', v).onclick = exportData;
   $('#imp', v).onclick = importData;
   syncStatus();
@@ -1430,7 +1471,8 @@ async function syncInit() {
 if (location.search.includes('debug')) { Object.assign(window, { __S: S, __W: W, __SY: SY, __syncNow: syncNow, __saveData: saveData, __invite: inviteLink }); window.__wv = () => active; window.__detect = detectHold; window.__sam = samDetect; window.__samS = SAM; }
 (async () => {
   idb = await openDB();
-  const [wall, data, me] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me')]);
+  const [wall, data, me, theme] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me'), kvGet('theme')]);
+  if (theme) Object.assign(THEME, theme);
   if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [] });
   S.me = me && S.users.some(u => u.id === me) ? me : null;
   if (wall?.image) { S.wall = wall; try { await setWallImage(wall.image); } catch (e) { S.wall = null; } }

@@ -2,7 +2,7 @@
   color-scheme:dark;
   --bg:#16171a; --panel:#202227; --panel2:#2a2d33; --line:#363a42;
   --ink:#f1efe9; --mute:#9a9ea8;
-  --accent:#1f4fbf; --accent-hi:#7aa2ff; /* Dunkelblau; helle Variante für Linien auf dunklem Grund */
+  --accent:#1f4fbf; --accent-hi:#7aa2ff; --accent-top:#2d63d8; --accent-bot:#1a43a8; /* Dunkelblau; helle Variante für Linien auf dunklem Grund */
   --warmup:#3fbf7f; --solid:#f2a33a; --project:#ef4d5a;
   --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px); --safe-r:env(safe-area-inset-right,0px);
 }
@@ -41,7 +41,7 @@ body.full #view{padding:0;overflow:hidden}
 .g-warmup{--g:var(--warmup)} .g-solid{--g:var(--solid)} .g-project{--g:var(--project)}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 18px;border-radius:12px;background:var(--panel2);font-weight:700}
-.btn.pri{background:linear-gradient(180deg,#2d63d8,#1a43a8);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.btn.pri{background:linear-gradient(180deg,var(--accent-top),var(--accent-bot));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
 .btn.ghost{background:transparent;border:1px solid var(--line)}
 .btn.danger{background:#5b1f24;color:#ffb3b8}
 .btn.wide{width:100%}
@@ -60,7 +60,7 @@ body.full #view{padding:0;overflow:hidden}
 .card .sub{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px}
 .card .mini-stamp{position:absolute;top:10px;right:10px;transform:rotate(-12deg)}
 .fab{position:fixed;z-index:19;right:max(16px,var(--safe-r,0px));bottom:calc(92px + var(--safe-b));width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:#fff;
-  background:linear-gradient(180deg,#2d63d8,#1a43a8);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.12),0 10px 26px rgba(0,0,0,.45),0 4px 14px color-mix(in srgb,var(--accent) 45%,transparent)}
+  background:linear-gradient(180deg,var(--accent-top),var(--accent-bot));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.12),0 10px 26px rgba(0,0,0,.45),0 4px 14px color-mix(in srgb,var(--accent) 45%,transparent)}
 .fab svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
 .empty{padding:40px 8px;text-align:center;color:var(--mute)}
 .empty h3{color:var(--ink);font-size:22px;margin-bottom:6px}
@@ -264,7 +264,7 @@ body.full #tabs{display:none}
 .bbar .rule{background:rgba(255,107,91,.14)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 .bbar .grade{background:color-mix(in srgb,var(--g) 24%,transparent)}
 .bset{text-shadow:none}
-.sendit{border-radius:20px;background:linear-gradient(180deg,#2d63d8,#1a43a8);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 18px color-mix(in srgb,var(--accent) 45%,transparent)}
+.sendit{border-radius:20px;background:linear-gradient(180deg,var(--accent-top),var(--accent-bot));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 18px color-mix(in srgb,var(--accent) 45%,transparent)}
 @media (prefers-reduced-motion:reduce){#tabs .ind,#tabs svg{transition:none}}
 
 /* Stempel auf der Wand */
@@ -289,3 +289,7 @@ body.full #tabs{display:none}
 .cpick{position:relative;width:38px;height:38px;border-radius:50%;border:3px solid transparent;background:conic-gradient(#ff6b6b,#ffd166,#8fd36b,#7fd6c2,#7cc4ff,#b49bff,#ff8fb8,#ff6b6b);overflow:hidden;cursor:pointer}
 .cpick.on{border-color:var(--ink);background:var(--c)}
 .cpick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
+.check{display:flex;align-items:center;gap:12px;font-weight:600;color:var(--ink);margin-bottom:14px;cursor:pointer}
+.check input{width:24px;height:24px;accent-color:var(--accent);flex:none}
+.swatches.off{opacity:.35;pointer-events:none}
+.box .hint{margin:12px 0 0;font-size:13px}
