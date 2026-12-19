@@ -85,9 +85,51 @@ function kvSet(k, v) {
 }
 
 // ---------- Zustand ----------
-const S = { wall: null, boulders: [], users: [], sends: [], me: null };
-const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends }).then(() => syncSoon());
+const S = { wall: null, boulders: [], users: [], sends: [], me: null, cfg: {} };
+const saveData = () => kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends, cfg: S.cfg }).then(() => syncSoon());
 const saveMe = () => kvSet('me', S.me);
+
+// ---------- Admin-Passwort ----------
+// Gilt für die ganze Crew (wird mit abgeglichen). Gespeichert wird nur ein PBKDF2-Prüfwert.
+// Schutz gegen versehentliches Löschen, kein echter Zugriffsschutz.
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function pwHash(pw, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)), iterations: 150000 }, key, 256);
+  return b64(bits);
+}
+function pwDialog(title, text, fields, check) {
+  return openDialog(`<h3>${esc(title)}</h3><p>${esc(text)}</p>
+    ${fields.map((f, i) => `<label class="field"><span>${esc(f)}</span><input type="password" id="pw${i}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`).join('')}
+    <p class="err" id="pwe" hidden></p>
+    <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>OK</button></div>`,
+    (d, done) => {
+      const ok = async () => {
+        const vals = fields.map((_, i) => $('#pw' + i, d).value);
+        const err = await check(vals); if (!err) return done(vals);
+        $('#pwe', d).textContent = err; $('#pwe', d).hidden = false; $('#pw0', d).select();
+      };
+      $('[data-x]', d).onclick = () => done(null);
+      $('[data-ok]', d).onclick = ok;
+      d.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } }));
+      setTimeout(() => $('#pw0', d)?.focus(), 50);
+    });
+}
+async function setAdminPassword(title, text) {
+  const r = await pwDialog(title, text, ['Neues Admin-Passwort', 'Nochmal eingeben'], ([a, b]) =>
+    a.length < 4 ? 'Mindestens 4 Zeichen' : a !== b ? 'Die beiden Eingaben sind verschieden' : null);
+  if (!r) return false;
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+  S.cfg ||= {}; S.cfg.admin = { salt, hash: await pwHash(r[0], salt), set: Date.now() };
+  await saveData(); toast('Admin-Passwort gespeichert');
+  return true;
+}
+async function checkAdmin(text) {
+  const a = S.cfg?.admin;
+  if (!a) return setAdminPassword('Admin-Passwort festlegen', 'Es gibt noch kein Admin-Passwort. Leg jetzt eins fest – es wird ab dann vor jedem Löschen einer Person abgefragt, auf allen Geräten der Crew.');
+  const r = await pwDialog('Admin-Passwort', text, ['Passwort'], async ([pw]) => await pwHash(pw, a.salt) === a.hash ? null : 'Falsches Passwort');
+  return !!r;
+}
 
 // ---------- Farbgestaltung (pro Gerät) ----------
 const THEME_DEFAULT = '#1f4fbf';
@@ -759,6 +801,7 @@ async function editPerson(u) {
       setTimeout(() => isNew && $('#pn', dl).focus(), 50);
     });
   if (ok === 'del') {
+    if (!await checkAdmin(`Zum Löschen von ${d.name} brauchst du das Admin-Passwort.`)) return null;
     if (!await ask('Person löschen?', `${d.name} und alle Stempel von ${d.name} werden gelöscht.`, 'Löschen', true)) return null;
     S.users = S.users.filter(x => x.id !== d.id);
     S.sends = S.sends.filter(s => s.userId !== d.id);
@@ -1288,6 +1331,11 @@ function renderCrew(v) {
         : `<p>Starte eine Crew und schick den Einladungslink an alle. Danach gleichen sich eure Geräte automatisch ab. Hast du schon einen Link bekommen, tippe auf „Einladung eingeben“ und füge ihn ein.</p>
            <div class="row"><button class="btn pri" id="snew">Crew starten</button><button class="btn" id="sjoin">Einladung eingeben</button></div>`}
     </div>
+    <h3 style="margin:28px 0 10px;font-size:20px">Admin</h3>
+    <div class="box">
+      <p>${S.cfg?.admin ? 'Ein Admin-Passwort ist gesetzt. Es wird vor dem Löschen einer Person abgefragt.' : 'Noch kein Admin-Passwort. Es wird beim ersten Löschen einer Person festgelegt – oder hier.'}</p>
+      <button class="btn" id="adm">${S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen'}</button>
+    </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Backup</h3>
     <div class="box">
       <p>Sicherung als Datei. Beim Import werden die Daten zusammengeführt.</p>
@@ -1309,6 +1357,10 @@ function renderCrew(v) {
   $$('[data-tc]', v).forEach(b => b.onclick = () => setTheme(b.dataset.tc, b));
   $('#tpc', v).oninput = e => setTheme(e.target.value, null);
   $('#exp', v).onclick = exportData;
+  $('#adm', v).onclick = async () => {
+    if (S.cfg?.admin && !await checkAdmin('Gib zuerst das bisherige Admin-Passwort ein.')) return;
+    if (await setAdminPassword(S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen', 'Wird vor dem Löschen einer Person abgefragt, auf allen Geräten der Crew.')) render();
+  };
   $('#imp', v).onclick = importData;
   syncStatus();
   $('#snew', v)?.addEventListener('click', async () => {
@@ -1368,7 +1420,9 @@ function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 
 function syncRecords() {
   const m = new Map();
   for (const u of S.users) m.set('user:' + u.id, u);
-  for (const b of S.boulders) { const { thumb, ...rest } = b; m.set('boulder:' + b.id, rest); }
+  // abgebaute Boulder behalten ihr Vorschaubild der alten Wand → das muss mit
+  for (const b of S.boulders) { const { thumb, ...rest } = b; m.set('boulder:' + b.id, b.retired ? b : rest); }
+  for (const k in S.cfg || {}) m.set('cfg:' + k, S.cfg[k]);
   for (const s of S.sends) m.set('send:' + s.id, s);
   if (S.wall?.image) {
     const img = S.wall.image, n = Math.ceil(img.length / PART), u = S.wall.updated || 0;
@@ -1431,12 +1485,17 @@ async function syncPull() {
     const [kind, id] = r.k.split(/:(.*)/s);
     SY.snap[r.k] = r.del ? { del: true, upd: r.upd } : { h: recHash(r.k, r.data), upd: r.upd };
     if (kind === 'wall') { if (!r.del) wallRow = r.data; continue; }
+    if (kind === 'cfg') { S.cfg ||= {}; if (r.del) delete S.cfg[id]; else S.cfg[id] = r.data; changed++; continue; }
     const list = kind === 'user' ? 'users' : kind === 'boulder' ? 'boulders' : kind === 'send' ? 'sends' : null;
     if (!list) continue;
     const i = S[list].findIndex(x => x.id === id);
     if (r.del) { if (i >= 0) { S[list].splice(i, 1); changed++; } continue; }
     const rec = { ...r.data };
-    if (kind === 'boulder' && i >= 0) rec.thumb = S[list][i].thumb;
+    if (kind === 'boulder' && i >= 0) {
+      const old = S[list][i];
+      // Vorschau behalten, solange die Griffe gleich sind; abgebaute bringen ihre eigene mit
+      if (!rec.thumb) rec.thumb = !rec.retired && stableStr(old.holds) !== stableStr(rec.holds) ? null : old.thumb;
+    }
     if (i >= 0) S[list][i] = rec; else S[list].push(rec);
     changed++;
   }
@@ -1448,16 +1507,16 @@ async function syncPull() {
       S.wall = { image: got.join(''), updated: wallRow.updated };
       await kvSet('wall', S.wall);
       try { await setWallImage(S.wall.image); } catch (e) {}
-      S.boulders.forEach(b => b.thumb = null); changed++;
+      S.boulders.forEach(b => { if (!b.retired) b.thumb = null; }); changed++;
     } else { SY.parts = new Map([...(SY.parts || []), ...parts]); delete SY.snap.wall; } // beim nächsten Mal nochmal
   }
-  if (W.img) S.boulders.forEach(b => { if (!b.thumb) b.thumb = makeThumb(b.holds); });
+  if (W.img) S.boulders.forEach(b => { if (!b.thumb && !b.retired) b.thumb = makeThumb(b.holds); });
   // pro Person und Boulder nur ein Send (der frühere gewinnt)
   const seen = new Map();
   S.sends.sort((a, b) => a.date - b.date);
   S.sends = S.sends.filter(s => { const k = s.userId + '|' + s.boulderId; if (seen.has(k) || !user(s.userId) || !boulder(s.boulderId)) return false; seen.set(k, 1); return true; });
   if (S.me && !user(S.me)) { S.me = null; saveMe(); }
-  await kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends });
+  await kvSet('data', { boulders: S.boulders, users: S.users, sends: S.sends, cfg: S.cfg });
   await saveSync();
   return changed;
 }
@@ -1569,7 +1628,7 @@ if (location.search.includes('debug')) { Object.assign(window, { __S: S, __W: W,
   idb = await openDB();
   const [wall, data, me, theme] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me'), kvGet('theme')]);
   if (theme) Object.assign(THEME, theme);
-  if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [] });
+  if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [], cfg: data.cfg || {} });
   S.me = me && S.users.some(u => u.id === me) ? me : null;
   if (wall?.image) { S.wall = wall; try { await setWallImage(wall.image); } catch (e) { S.wall = null; } }
   await syncInit();
