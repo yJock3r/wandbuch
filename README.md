@@ -21,6 +21,17 @@ Die App ist eine installierbare Web-App (PWA). Auf GitHub Pages öffnen und dann
 
 Der Crew-Code im Link ist der Schlüssel zu euren Daten: nur an die Crew weitergeben.
 
+## Admin-Passwort vergessen
+
+Das Admin-Passwort wird vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut würden. Zurücksetzen (Node 18 oder neuer):
+
+```
+node server/reset-admin.mjs "<Einladungslink>" "<neues Passwort>"
+node server/reset-admin.mjs "<Einladungslink>" --loeschen
+```
+
+Mit `--loeschen` fragt die App beim nächsten Mal nach einem neuen Passwort. Die Geräte übernehmen die Änderung beim nächsten Sync.
+
 ## Lokal starten
 
 ```sh
