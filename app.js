@@ -910,7 +910,7 @@ async function planWallSwap(data, live) {
   }
   const ok = await openDialog(`<h3>Neue Wand</h3>
     <p>${keep.length === live.length ? `Alle ${live.length} Boulder passen auf die neue Wand und werden übernommen.` : `${keep.length} von ${live.length} Bouldern passen auf die neue Wand und werden übernommen.`}</p>
-    ${gone.length ? `<p>Bei ${gone.length === 1 ? 'diesem Boulder fehlen' : 'diesen Bouldern fehlen'} Griffe. ${gone.length === 1 ? 'Er kommt' : 'Sie kommen'} unter „Abgebaut“ und ${gone.length === 1 ? 'bleibt' : 'bleiben'} in der Rangliste:</p>
+    ${gone.length ? `<p>Bei ${gone.length === 1 ? 'diesem Boulder fehlen' : 'diesen Bouldern fehlen'} Griffe. ${gone.length === 1 ? 'Er kommt' : 'Sie kommen'} unter „Abgebaut“ und ${gone.length === 1 ? 'bleibt' : 'bleiben'} im Leaderboard:</p>
       <ul class="golist">${gone.map(b => `<li><span class="grade g-${b.grade}">${GRADES[b.grade].label}</span><b>${esc(b.name)}</b><em>${b._miss} ${b._miss === 1 ? 'Griff fehlt' : 'Griffe fehlen'}</em></li>`).join('')}</ul>` : ''}
     <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Neue Wand übernehmen</button></div>`,
     (d, done) => { $('[data-x]', d).onclick = () => done(false); $('[data-ok]', d).onclick = () => done(true); });
@@ -1004,7 +1004,7 @@ function renderDetail(v) {
     justSent = b.id; buzz(true); await saveData(); render();
   });
   $('#unsend', v)?.addEventListener('click', async () => {
-    if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
+    if (!await ask('Stempel entfernen?', 'Der Send wird aus dem Leaderboard genommen.', 'Entfernen', true)) return;
     S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
   });
 }
@@ -1238,7 +1238,7 @@ async function boulderDetails(orig, holds) {
   return b;
 }
 
-// ---------- Rangliste ----------
+// ---------- Leaderboard ----------
 let period = 'all';
 function renderBoard(v) {
   const since = period === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : 0;
@@ -1249,7 +1249,7 @@ function renderBoard(v) {
   }).sort((a, b) => b.pts - a.pts || b.c.project - a.c.project || b.n - a.n || a.u.name.localeCompare(b.u.name));
   const top = rows.filter(r => r.pts > 0).slice(0, 3);
   v.innerHTML = `
-    <div class="list-head"><div><h2>Rangliste</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : 'Seit Tag eins'}</p></div></div>
+    <div class="list-head"><div><h2>Leaderboard</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : 'Seit Tag eins'}</p></div></div>
     <div class="chips"><button class="chip ${period === 'all' ? 'on' : ''}" data-p="all">Gesamt</button><button class="chip ${period === 'month' ? 'on' : ''}" data-p="month">Dieser Monat</button></div>
     ${top.length >= 2 ? `<div class="podium">${[1, 0, 2].map(i => top[i] ? `<div class="pod p${i + 1}">${avatar(top[i].u, i ? 44 : 56)}<b>${esc(top[i].u.name)}</b><span>${top[i].pts} P</span><div class="bar">${i + 1}</div></div>` : '<div></div>').join('')}</div>` : ''}
     <div class="board">${rows.length ? rows.map((r, i) => `<div class="rank ${r.u.id === S.me ? 'mine' : ''}">
