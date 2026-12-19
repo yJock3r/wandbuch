@@ -3,45 +3,51 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Scheune – Haptik-Test</title>
+<title>Scheune – Haptik-Test 2</title>
 <style>
   :root{color-scheme:dark}
-  body{margin:0;padding:24px 18px 60px;background:#16171a;color:#f1efe9;font:16px/1.45 system-ui,-apple-system,sans-serif}
+  body{margin:0;padding:24px 18px 60px;background:#16171a;color:#f1efe9;font:16px/1.45 system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none}
   h1{font-size:26px;margin:0 0 6px} p{color:#9a9ea8;margin:0 0 18px}
   .t{background:#202227;border-radius:16px;padding:16px;margin:0 0 14px;display:grid;gap:10px}
   .t b{font-size:18px} .t span{color:#9a9ea8;font-size:14px}
-  button{font:inherit;font-weight:700;color:#fff;background:#1f4fbf;border:0;border-radius:12px;min-height:50px;padding:0 16px}
+  .btn{position:relative;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;background:#1f4fbf;border-radius:12px;min-height:54px;padding:0 16px;overflow:hidden;-webkit-tap-highlight-color:transparent}
+  .btn i{font-style:normal;opacity:.7;margin-left:8px;font-weight:500}
   .row{display:flex;align-items:center;gap:14px;font-weight:700}
   input[switch]{transform:scale(1.6);margin:8px 12px}
-  .vis{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.02;overflow:hidden}
+  /* Schalter liegt über dem ganzen Knopf */
+  .btn .ov{position:absolute;inset:0;width:100%;height:100%;margin:0;transform:none;cursor:pointer}
+  .o0 .ov{opacity:0}
+  .o1 .ov{opacity:.011}
+  .hid .h{position:absolute;opacity:0;width:1px;height:1px;margin:0;transform:none;pointer-events:none}
+  .clip .ov{opacity:1;clip-path:inset(0 0 100% 0)}
   #info{font-size:13px;color:#9a9ea8;word-break:break-all}
 </style>
 </head>
 <body>
-<h1>Haptik-Test</h1>
-<p>Tipp jede Variante ein paar Mal an und merk dir, bei welchen Nummern du ein Klopfen spürst.</p>
+<h1>Haptik-Test 2</h1>
+<p>Tipp jeden blauen Knopf ein paar Mal an. Die Zahl hinter dem Knopf zählt mit, so siehst du, dass der Tipp ankommt. Merk dir, bei welchen Buchstaben du ein Klopfen spürst.</p>
 
-<div class="t"><b>1 · Echter Schalter</b><span>Den Schalter selbst antippen. Spürst du hier nichts, kann dein iPhone im Browser gar nicht klopfen.</span>
+<div class="t"><b>1 · Echter Schalter (wie vorher)</b><span>Zum Vergleich: den Schalter selbst antippen.</span>
   <label class="row"><input type="checkbox" switch> Schalter</label></div>
 
-<div class="t"><b>2 · Unsichtbarer Schalter (wie in der App)</b><span>Knopf drücken</span><button id="b2">Test 2</button></div>
-<div class="t"><b>3 · Fast unsichtbarer Schalter auf der Seite</b><span>Knopf drücken</span><button id="b3">Test 3</button></div>
-<div class="t"><b>4 · Beim Loslassen des Fingers</b><span>Knopf drücken</span><button id="b4">Test 4</button></div>
-<div class="t"><b>5 · Vibration (nur Android)</b><span>Knopf drücken</span><button id="b5">Test 5</button></div>
-<p id="info"></p>
+<div class="t"><b>A · Knopf mit verstecktem Schalter darin</b><span>Ganzen Knopf antippen</span>
+  <label class="btn hid"><input class="h" type="checkbox" switch>Test A<i>0</i></label></div>
 
-<label class="vis" id="l3" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
+<div class="t"><b>B · Unsichtbarer Schalter über dem Knopf</b><span>Ganzen Knopf antippen</span>
+  <div class="btn o0">Test B<i>0</i><input class="ov" type="checkbox" switch></div></div>
+
+<div class="t"><b>C · Fast unsichtbarer Schalter über dem Knopf</b><span>Ganzen Knopf antippen</span>
+  <div class="btn o1">Test C<i>0</i><input class="ov" type="checkbox" switch></div></div>
+
+<div class="t"><b>D · Weggeschnittener Schalter über dem Knopf</b><span>Ganzen Knopf antippen</span>
+  <div class="btn clip">Test D<i>0</i><input class="ov" type="checkbox" switch></div></div>
+
+<p id="info"></p>
 <script>
-  function hiddenTap() {
-    const l = document.createElement('label'), i = document.createElement('input');
-    l.setAttribute('aria-hidden', 'true'); l.style.display = 'none';
-    i.type = 'checkbox'; i.setAttribute('switch', ''); l.appendChild(i); document.head.appendChild(l);
-    l.click(); l.remove();
-  }
-  document.getElementById('b2').addEventListener('click', hiddenTap);
-  document.getElementById('b3').addEventListener('click', () => document.getElementById('l3').click());
-  document.getElementById('b4').addEventListener('touchend', () => document.getElementById('l3').click());
-  document.getElementById('b5').addEventListener('click', () => navigator.vibrate ? navigator.vibrate(30) : alert('Keine Vibration-API (normal auf dem iPhone)'));
+  document.querySelectorAll('.btn').forEach(b => b.addEventListener('click', e => {
+    if (b.tagName === 'LABEL' && e.target.tagName !== 'INPUT') return; // Label löst zweimal aus
+    const i = b.querySelector('i'); i.textContent = +i.textContent + 1;
+  }));
   document.getElementById('info').textContent = navigator.userAgent;
 </script>
 </body>
