@@ -773,7 +773,7 @@ fixIosHeight(); addEventListener('resize', fixIosHeight); addEventListener('orie
 
 // ---------- Haptik ----------
 // Android: Vibration-API. iPhone: Safari klopft nur, wenn der Finger direkt einen echten Schalter (<input switch>) trifft –
-// per Skript ausgelöst klappt es nicht. Darum liegt über jedem Knopf ein unsichtbarer Schalter; der Tipp geht an den Knopf weiter.
+// per Skript ausgelöst klappt es nicht. Darum liegt über ausgewählten Knöpfen ein unsichtbarer Schalter; der Tipp geht an den Knopf weiter.
 const CAN_VIBRATE = typeof navigator.vibrate === 'function';
 const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function buzz(strong = false) {
@@ -786,7 +786,9 @@ if (CAN_VIBRATE) document.addEventListener('pointerdown', e => {
   lastBuzz = performance.now(); buzz();
 }, { capture: true, passive: true });
 if (IS_IOS && !CAN_VIBRATE) {
-  const HAP_SEL = 'button,[data-b],.chip';
+  // Nur Knöpfe, auf denen niemand zu scrollen anfängt: Ein Schalter fängt auch Wischbewegungen ab,
+  // auf Boulder-Karten, Listen oder Chips würde Scrollen dann den Knopf auslösen.
+  const HAP_SEL = '#top button,#tabs button,.fab,.icon-btn,.tbtn,.seg button,#dlg .acts button,#dlg .acc-list button';
   const addHap = el => {
     if (el.hapEl?.parentNode === el || el.closest('a,label,.hap-off,.wstamp')) return;
     const i = document.createElement('input');

@@ -363,6 +363,6 @@ body.login #view{padding-top:calc(24px + var(--safe-t))}
 .claim .taken small{display:block;font-size:11px;color:var(--mut);margin-top:-2px}
 
 /* iPhone-Haptik: unsichtbarer Schalter über Knöpfen */
-:where(button,[data-b],.chip):has(> .hap){position:relative}
-.hap{position:absolute!important;inset:0;width:100%!important;height:100%!important;margin:0!important;padding:0;opacity:0!important;border-radius:inherit;transform:none!important;z-index:5;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:where(button):has(> .hap){position:relative}
+.hap{position:absolute!important;inset:0;width:100%!important;height:100%!important;margin:0!important;padding:0;opacity:0!important;border-radius:inherit;transform:none!important;z-index:5;cursor:pointer;touch-action:pan-x pan-y;-webkit-tap-highlight-color:transparent}
 :disabled > .hap{display:none}
