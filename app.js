@@ -772,29 +772,40 @@ function fixIosHeight() {
 fixIosHeight(); addEventListener('resize', fixIosHeight); addEventListener('orientationchange', () => setTimeout(fixIosHeight, 300));
 
 // ---------- Haptik ----------
-// Android: Vibration-API. iPhone (Safari ab iOS 18): Antippen eines Schalters (<input switch>) löst ein kurzes Klopfen aus.
-// iOS erlaubt das nur während eines echten Tipps (click/touchend), nicht schon beim Aufsetzen des Fingers.
+// Android: Vibration-API. iPhone: Safari klopft nur, wenn der Finger direkt einen echten Schalter (<input switch>) trifft –
+// per Skript ausgelöst klappt es nicht. Darum liegt über jedem Knopf ein unsichtbarer Schalter; der Tipp geht an den Knopf weiter.
 const CAN_VIBRATE = typeof navigator.vibrate === 'function';
-function iosTap() {
-  const l = document.createElement('label'), i = document.createElement('input');
-  l.setAttribute('aria-hidden', 'true'); l.style.display = 'none';
-  i.type = 'checkbox'; i.setAttribute('switch', '');
-  l.appendChild(i); document.head.appendChild(l);
-  l.click(); l.remove();
-}
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function buzz(strong = false) {
-  try {
-    if (CAN_VIBRATE) navigator.vibrate(strong ? [18, 50, 28] : 9);
-    else { iosTap(); if (strong) iosTap(); }
-  } catch (e) {}
+  try { if (CAN_VIBRATE) navigator.vibrate(strong ? [18, 50, 28] : 9); } catch (e) {}
 }
 let lastBuzz = 0;
 const tapTarget = e => { const t = e.target.closest?.('button,[data-b],a,.chip,label.check'); return t && !t.disabled ? t : null; };
-// Android sofort beim Aufsetzen, iPhone beim Loslassen (dann darf Safari klopfen)
-document.addEventListener(CAN_VIBRATE ? 'pointerdown' : 'click', e => {
+if (CAN_VIBRATE) document.addEventListener('pointerdown', e => {
   if (!tapTarget(e) || performance.now() - lastBuzz < 60) return;
   lastBuzz = performance.now(); buzz();
 }, { capture: true, passive: true });
+if (IS_IOS && !CAN_VIBRATE) {
+  const HAP_SEL = 'button,[data-b],.chip';
+  const addHap = el => {
+    if (el.hapEl?.parentNode === el || el.closest('a,label,.hap-off,.wstamp')) return;
+    const i = document.createElement('input');
+    i.type = 'checkbox'; i.setAttribute('switch', ''); i.className = 'hap'; i.tabIndex = -1; i.setAttribute('aria-hidden', 'true');
+    el.hapEl = i; el.appendChild(i);
+  };
+  const scan = () => document.querySelectorAll(HAP_SEL).forEach(addHap);
+  let queued = false;
+  new MutationObserver(() => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; scan(); }); } })
+    .observe(document.documentElement, { childList: true, subtree: true });
+  scan();
+  // Der Tipp landet auf dem Schalter: Absenden-Knöpfe in Formularen selbst auslösen
+  document.addEventListener('click', e => {
+    if (!e.target.classList?.contains('hap')) return;
+    const btn = e.target.parentNode;
+    if (btn.disabled) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (btn.tagName === 'BUTTON' && btn.type === 'submit' && btn.form) queueMicrotask(() => btn.form.requestSubmit(btn));
+  }, true);
+}
 document.addEventListener('touchstart', () => {}, { passive: true }); // :active-Zustand auf iOS aktivieren
 
 // ---------- Personen ----------
