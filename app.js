@@ -761,24 +761,28 @@ function fixIosHeight() {
 fixIosHeight(); addEventListener('resize', fixIosHeight); addEventListener('orientationchange', () => setTimeout(fixIosHeight, 300));
 
 // ---------- Haptik ----------
-// Android: Vibration-API. iPhone (Safari ab iOS 18): Umschalten eines versteckten Schalters löst ein kurzes Klopfen aus.
-const IOS_SWITCH = (() => {
-  if ('vibrate' in navigator) return null;
+// Android: Vibration-API. iPhone (Safari ab iOS 18): Antippen eines Schalters (<input switch>) löst ein kurzes Klopfen aus.
+// iOS erlaubt das nur während eines echten Tipps (click/touchend), nicht schon beim Aufsetzen des Fingers.
+const CAN_VIBRATE = typeof navigator.vibrate === 'function';
+function iosTap() {
   const l = document.createElement('label'), i = document.createElement('input');
-  l.setAttribute('aria-hidden', 'true');
-  l.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
-  i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
-  l.appendChild(i); document.body.appendChild(l); return l;
-})();
+  l.setAttribute('aria-hidden', 'true'); l.style.display = 'none';
+  i.type = 'checkbox'; i.setAttribute('switch', '');
+  l.appendChild(i); document.head.appendChild(l);
+  l.click(); l.remove();
+}
 function buzz(strong = false) {
   try {
-    if (navigator.vibrate) navigator.vibrate(strong ? [18, 50, 28] : 9);
-    else if (IOS_SWITCH) { IOS_SWITCH.click(); if (strong) setTimeout(() => IOS_SWITCH.click(), 90); }
+    if (CAN_VIBRATE) navigator.vibrate(strong ? [18, 50, 28] : 9);
+    else { iosTap(); if (strong) iosTap(); }
   } catch (e) {}
 }
-document.addEventListener('pointerdown', e => {
-  const t = e.target.closest?.('button,[data-b],a,.chip');
-  if (t && !t.disabled && !t.closest('label[aria-hidden]')) buzz();
+let lastBuzz = 0;
+const tapTarget = e => { const t = e.target.closest?.('button,[data-b],a,.chip,label.check'); return t && !t.disabled ? t : null; };
+// Android sofort beim Aufsetzen, iPhone beim Loslassen (dann darf Safari klopfen)
+document.addEventListener(CAN_VIBRATE ? 'pointerdown' : 'click', e => {
+  if (!tapTarget(e) || performance.now() - lastBuzz < 60) return;
+  lastBuzz = performance.now(); buzz();
 }, { capture: true, passive: true });
 document.addEventListener('touchstart', () => {}, { passive: true }); // :active-Zustand auf iOS aktivieren
 
