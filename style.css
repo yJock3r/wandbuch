@@ -327,3 +327,34 @@ body.full #tabs{display:none}
 .seg.feel button{place-items:center;align-content:center;text-align:center;line-height:1.2}
 .rank .pts i{font-style:normal;display:inline-block;transform-origin:right center;font-variant-numeric:tabular-nums}
 .pod .bar{transform-origin:bottom}
+
+/* Anmeldung */
+body.login #top,body.login #tabs{display:none}
+body.login #app{grid-template-rows:1fr}
+body.login #view{padding-top:calc(24px + var(--safe-t))}
+.auth{max-width:420px;margin:0 auto;display:grid;gap:16px;padding-bottom:24px}
+.auth-brand{display:grid;justify-items:center;gap:6px;text-align:center;margin:8px 0 4px}
+.auth-brand img{width:84px;height:84px;border-radius:22px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.auth-brand h1{font-size:34px;font-weight:800;font-style:italic;letter-spacing:-.02em}
+.auth-brand p{margin:0;color:var(--mute);font-size:14px}
+.auth-card{background:var(--panel);border-radius:20px;padding:20px;display:grid;gap:14px}
+.auth-card h2{font-size:24px;font-weight:800}
+.auth-card p{margin:0;color:var(--mute);font-size:14px}
+.auth-card .field input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:16px}
+.auth-card .check{margin:0}
+.auth-card .hint{font-size:13px}
+.auth-card .hint.first{color:var(--accent-hi)}
+.auth-card .err{margin:0}
+.auth-alt{margin:0;text-align:center;color:var(--mute);font-size:14px}
+.auth-alt button{color:var(--accent-hi);font-weight:700;padding:6px}
+.claim{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.claim button{display:grid;justify-items:center;gap:6px;padding:10px 4px;border-radius:14px;background:var(--bg);border:2px solid var(--line);font-size:13px;font-weight:700}
+.claim button span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.claim button.on{border-color:var(--accent-hi);background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
+.acc-head{display:flex;align-items:center;gap:14px}
+.acc-head p{margin:4px 0 0;color:var(--mute);font-size:14px}
+.acc-list{display:grid;gap:10px;margin:16px 0 4px}
+.person .tags{display:flex;gap:6px;margin-left:auto}
+.tag.adm{background:var(--accent-hi);color:#111}
+.tag.off{background:var(--panel2);color:var(--mute)}
+.crew-note{color:var(--mute);font-size:14px;margin:14px 4px 0}

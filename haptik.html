@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scheune – Haptik-Test</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;padding:24px 18px 60px;background:#16171a;color:#f1efe9;font:16px/1.45 system-ui,-apple-system,sans-serif}
+  h1{font-size:26px;margin:0 0 6px} p{color:#9a9ea8;margin:0 0 18px}
+  .t{background:#202227;border-radius:16px;padding:16px;margin:0 0 14px;display:grid;gap:10px}
+  .t b{font-size:18px} .t span{color:#9a9ea8;font-size:14px}
+  button{font:inherit;font-weight:700;color:#fff;background:#1f4fbf;border:0;border-radius:12px;min-height:50px;padding:0 16px}
+  .row{display:flex;align-items:center;gap:14px;font-weight:700}
+  input[switch]{transform:scale(1.6);margin:8px 12px}
+  .vis{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.02;overflow:hidden}
+  #info{font-size:13px;color:#9a9ea8;word-break:break-all}
+</style>
+</head>
+<body>
+<h1>Haptik-Test</h1>
+<p>Tipp jede Variante ein paar Mal an und merk dir, bei welchen Nummern du ein Klopfen spürst.</p>
+
+<div class="t"><b>1 · Echter Schalter</b><span>Den Schalter selbst antippen. Spürst du hier nichts, kann dein iPhone im Browser gar nicht klopfen.</span>
+  <label class="row"><input type="checkbox" switch> Schalter</label></div>
+
+<div class="t"><b>2 · Unsichtbarer Schalter (wie in der App)</b><span>Knopf drücken</span><button id="b2">Test 2</button></div>
+<div class="t"><b>3 · Fast unsichtbarer Schalter auf der Seite</b><span>Knopf drücken</span><button id="b3">Test 3</button></div>
+<div class="t"><b>4 · Beim Loslassen des Fingers</b><span>Knopf drücken</span><button id="b4">Test 4</button></div>
+<div class="t"><b>5 · Vibration (nur Android)</b><span>Knopf drücken</span><button id="b5">Test 5</button></div>
+<p id="info"></p>
+
+<label class="vis" id="l3" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
+<script>
+  function hiddenTap() {
+    const l = document.createElement('label'), i = document.createElement('input');
+    l.setAttribute('aria-hidden', 'true'); l.style.display = 'none';
+    i.type = 'checkbox'; i.setAttribute('switch', ''); l.appendChild(i); document.head.appendChild(l);
+    l.click(); l.remove();
+  }
+  document.getElementById('b2').addEventListener('click', hiddenTap);
+  document.getElementById('b3').addEventListener('click', () => document.getElementById('l3').click());
+  document.getElementById('b4').addEventListener('touchend', () => document.getElementById('l3').click());
+  document.getElementById('b5').addEventListener('click', () => navigator.vibrate ? navigator.vibrate(30) : alert('Keine Vibration-API (normal auf dem iPhone)'));
+  document.getElementById('info').textContent = navigator.userAgent;
+</script>
+</body>
+</html>

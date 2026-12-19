@@ -5,32 +5,38 @@ Die Boulder-App für unsere Wand in der Scheune: Boulder auf einem Foto der eige
 - Griffe antippen: Die KI (MobileSAM, läuft lokal im Browser) erkennt die Form des Griffs.
 - Nochmal tippen ändert die Art: Griff → Tritt → Start → Top → abgewählt.
 - Grade: Warm-Up (1 Punkt), Solid (3), Project (10) – mit Rangliste.
-- Kein Login. Daten liegen auf dem Gerät und gleichen sich über eine Crew automatisch zwischen Geräten ab.
+- Login mit Name und Passwort (mit „Angemeldet bleiben“, auf dem iPhone per Face ID aus dem Schlüsselbund). Jeder ändert nur seine eigenen Sachen, der Admin alles.
+- Daten liegen auf dem Gerät und gleichen sich über die Crew automatisch zwischen Geräten ab.
 
 ## Nutzen
 
 Die App ist eine installierbare Web-App (PWA). Auf GitHub Pages öffnen und dann
 „Zum Home-Bildschirm hinzufügen“ (iPhone: Teilen-Menü, Android: Browser-Menü).
 
-## Synchronisation einrichten (einmalig)
+## Synchronisation und Accounts einrichten (einmalig)
 
 1. Kostenloses Projekt auf https://supabase.com anlegen.
-2. Im Projekt unter **SQL Editor** den Inhalt von [`server/supabase.sql`](server/supabase.sql) ausführen.
+2. Im Projekt unter **SQL Editor** den Inhalt von [`server/supabase.sql`](server/supabase.sql) ausführen,
+   danach den Inhalt von [`server/accounts.sql`](server/accounts.sql).
 3. Unter **Project Settings → API** die *Project URL* und den *Publishable key* (bzw. *anon public*) in [`config.js`](config.js) eintragen.
-4. In der App unter **Einstellungen (Zahnrad) → Crew starten** einen Einladungslink erzeugen und an alle schicken.
+4. In der App registrieren: Wer sich in einer Crew als Erster registriert, ist **Admin**.
+   Über **Einstellungen (Zahnrad) → Einladungslink teilen** kommen die anderen dazu und wählen sich beim Registrieren aus.
 
-Der Crew-Code im Link ist der Schlüssel zu euren Daten: nur an die Crew weitergeben.
+## Rechte
 
-## Admin-Passwort vergessen
+- Jeder bearbeitet nur seine eigene Person, seine eigenen Boulder und seine eigenen Sends. Stempel verschieben darf jeder.
+- Der Admin darf alles: alle Boulder und Personen bearbeiten, Personen löschen, das Wandfoto ersetzen, Passwörter zurücksetzen.
+- Der Server prüft das (in `wandbuch_push2`), nicht nur die App.
 
-Das Admin-Passwort wird vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut würden. Zurücksetzen (Node 18 oder neuer):
+## Passwort vergessen
 
+- Mitglied: Der Admin setzt es in der App neu (**Einstellungen → Passwort eines Mitglieds zurücksetzen**).
+- Admin selbst: Im Supabase-Dashboard unter **SQL Editor** ausführen:
+
+```sql
+select wandbuch_set_password('Name', 'neues Passwort');
+select wandbuch_set_admin('Name');   -- falls jemand anderes Admin werden soll
 ```
-node server/reset-admin.mjs "<Einladungslink>" "<neues Passwort>"
-node server/reset-admin.mjs "<Einladungslink>" --loeschen
-```
-
-Mit `--loeschen` fragt die App beim nächsten Mal nach einem neuen Passwort. Die Geräte übernehmen die Änderung beim nächsten Sync.
 
 ## Lokal starten
 
