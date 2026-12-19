@@ -325,3 +325,5 @@ body.full #tabs{display:none}
 .me{min-width:0;max-width:min(52vw,240px)}
 .me>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seg.feel button{place-items:center;align-content:center;text-align:center;line-height:1.2}
+.rank .pts i{font-style:normal;display:inline-block;transform-origin:right center;font-variant-numeric:tabular-nums}
+.pod .bar{transform-origin:bottom}

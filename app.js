@@ -891,7 +891,7 @@ function render() {
   $('#tabs').classList.toggle('none', !TABS.includes(route.tab));
   $('#setBtn').classList.toggle('on', route.tab === 'settings');
   updateNewBadge();
-  const v = $('#view');
+  const v = $('#view'); v.classList.remove('in-l', 'in-r');
   if (!W.img) return renderOnboarding(v);
   if (route.edit) return renderEditor(v);
   if (route.boulder) return renderDetail(v);
@@ -1363,14 +1363,41 @@ function renderBoard(v) {
   v.innerHTML = `
     <div class="list-head"><div><h2>Leaderboard</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : period === 'wall' ? 'Nur Boulder, die gerade an der Wand sind' : 'Seit Tag eins'}</p></div></div>
     <div class="chips">${[['all', 'Gesamt'], ['wall', 'Aktuelle Wand'], ['month', 'Dieser Monat']].map(([k, l]) => `<button class="chip ${period === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
-    ${top.length >= 2 ? `<div class="podium">${[1, 0, 2].map(i => top[i] ? `<div class="pod p${i + 1}">${avatar(top[i].u, i ? 44 : 56)}<b>${esc(top[i].u.name)}</b><span>${top[i].pts} P</span><div class="bar">${i + 1}</div></div>` : '<div></div>').join('')}</div>` : ''}
-    <div class="board">${rows.length ? rows.map((r, i) => `<div class="rank ${r.u.id === S.me ? 'mine' : ''}">
+    ${top.length >= 2 ? `<div class="podium">${[1, 0, 2].map(i => top[i] ? `<div class="pod p${i + 1}" data-u="${top[i].u.id}">${avatar(top[i].u, i ? 44 : 56)}<b>${esc(top[i].u.name)}</b><span>${top[i].pts} P</span><div class="bar">${i + 1}</div></div>` : '<div></div>').join('')}</div>` : ''}
+    <div class="board">${rows.length ? rows.map((r, i) => `<div class="rank ${r.u.id === S.me ? 'mine' : ''}" data-u="${r.u.id}" data-p="${r.pts}">
       <span class="no">${i + 1}</span>${avatar(r.u, 42)}
       <span class="who"><b>${esc(r.u.name)}</b><span>${Object.keys(GRADES).map(k => `<em class="g-${k}">${r.c[k]}× ${GRADES[k].label}</em>`).join('')}${r.fl ? `<em class="fl">${r.fl}× ⚡</em>` : ''}</span></span>
-      <span class="pts">${r.pts}<small>Punkte</small></span></div>`).join('')
+      <span class="pts"><i>${r.pts}</i><small>Punkte</small></span></div>`).join('')
       : '<div class="empty"><h3>Noch niemand da</h3><p>Leg in der Crew Personen an.</p></div>'}</div>
     <div class="ptsinfo">${Object.values(GRADES).map(g => `<span>${g.label} = ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>`).join('<span>·</span>')}<span>·</span><span>Flash = +${FLASH_BONUS}</span></div>`;
-  $$('[data-p]', v).forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
+  $$('.chips [data-p]', v).forEach(b => b.onclick = () => { if (period === b.dataset.p) return; buzz(); switchBoard(v, b.dataset.p); });
+}
+// Zeitraum wechseln: Zeilen gleiten an ihren neuen Platz, Punkte zählen hoch/runter, Podest wächst nach
+function switchBoard(v, p) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const old = new Map($$('.rank', v).map(el => [el.dataset.u, { y: el.getBoundingClientRect().top, p: +el.dataset.p }]));
+  const oldPod = new Map($$('.pod', v).map(el => [el.dataset.u, el.className]));
+  period = p; render();
+  if (calm) return;
+  const ease = 'cubic-bezier(.2,.8,.2,1)';
+  $$('.rank', v).forEach(el => {
+    const o = old.get(el.dataset.u); if (!o) return;
+    const dy = o.y - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 520, easing: ease });
+    const to = +el.dataset.p, num = $('.pts i', el);
+    if (o.p !== to) {
+      const t0 = performance.now();
+      const tick = t => { const k = Math.min(1, (t - t0) / 520), e = 1 - Math.pow(1 - k, 3); num.textContent = Math.round(o.p + (to - o.p) * e); if (k < 1) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+      num.animate([{ transform: 'scale(1.18)', color: 'var(--accent-hi)' }, { transform: 'none' }], { duration: 520, easing: ease });
+    }
+  });
+  $$('.pod', v).forEach((el, i) => {
+    if (oldPod.get(el.dataset.u) === el.className) return; // gleicher Platz → bleibt ruhig
+    $('.bar', el)?.animate([{ transform: 'scaleY(.4)', opacity: .5 }, { transform: 'none', opacity: 1 }], { duration: 480, easing: ease, delay: i * 40 });
+    $$('.av, b, span', el).forEach(x => x.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: ease, delay: 80 + i * 40, fill: 'backwards' }));
+  });
+  $('.list-head p', v)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250 });
 }
 
 // ---------- Crew ----------
