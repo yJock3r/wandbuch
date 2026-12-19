@@ -797,7 +797,7 @@ function renderMe() {
 }
 
 // ---------- Navigation ----------
-let route = { tab: 'boulders' }, filter = { grade: 'all', open: false };
+let route = { tab: 'boulders' }, filter = { grade: 'all', open: false, retired: false };
 let active = null; // aktive WallView
 const TABS = ['boulders', 'board', 'crew'];
 function go(r) {
@@ -850,43 +850,116 @@ function renderOnboarding(v) {
 }
 async function changeWall() {
   const f = await pickFile($('#filePick')); if (!f) return;
-  if (S.boulders.length && !await ask('Neues Wandfoto?', 'Die markierten Griffe der bestehenden Boulder passen nur, wenn das neue Foto genau gleich ausgerichtet ist.', 'Foto ersetzen', true)) return;
   const data = await fileToWallData(f);
+  const live = S.boulders.filter(b => !b.retired);
+  const plan = live.length && W.img ? await planWallSwap(data, live) : { live: [] };
+  if (!plan) return; // abgebrochen
+  for (const b of plan.gone || []) if (!b.thumb) b.thumb = makeThumb(b.holds); // Vorschau noch von der alten Wand
   S.wall = { image: data, updated: Date.now() };
   await kvSet('wall', S.wall); syncSoon();
   await setWallImage(data);
-  if (S.boulders.length) { S.boulders.forEach(b => b.thumb = makeThumb(b.holds)); await saveData(); }
-  toast('Wandfoto gespeichert');
+  if (plan.live.length) {
+    applyWallSwap(plan); await saveData();
+    toast(plan.gone.length ? `${plan.keep.length} Boulder übernommen, ${plan.gone.length} abgebaut` : `Alle ${plan.keep.length} Boulder übernommen`);
+  } else toast('Wandfoto gespeichert');
   if (!S.users.length) { const u = await editPerson(); if (u) { S.me = u.id; saveMe(); renderMe(); } }
   render();
+}
+
+// ---------- Neue Wand: Boulder automatisch übernehmen ----------
+// Das neue Foto wird mit dem alten abgeglichen (wallmatch.js im Hintergrund). Ein Boulder wandert
+// mit, wenn jeder seiner Griffe an der abgebildeten Stelle noch genauso aussieht; sonst gilt er als abgebaut.
+function imageDataOf(img) {
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  return { w: c.width, h: c.height, data: x.getImageData(0, 0, c.width, c.height).data };
+}
+function runWallMatch(oldImg, newImg, holds, points, onProgress) {
+  return new Promise((res, rej) => {
+    const w = new Worker('wallmatch.js'), a = imageDataOf(oldImg), b = imageDataOf(newImg);
+    w.onmessage = e => {
+      if (e.data.progress != null) return onProgress(e.data.progress);
+      w.terminate(); e.data.error ? rej(new Error(e.data.error)) : res(e.data.result);
+    };
+    w.onerror = e => { w.terminate(); rej(e); };
+    w.postMessage({ a, b, holds, points }, [a.data.buffer, b.data.buffer]);
+  });
+}
+async function planWallSwap(data, live) {
+  const newImg = await loadImage(data);
+  const holds = live.flatMap(b => b.holds.map((h, i) => ({ id: `${b.id}:${i}`, pts: h.pts })));
+  const ids = new Set(live.map(b => b.id));
+  const points = S.sends.filter(x => x.pos && ids.has(x.boulderId)).map(x => ({ id: x.id, p: x.pos }));
+  // Fortschritt (nicht wegklickbar)
+  let close;
+  const shown = openDialog(`<h3>Neue Wand wird geprüft</h3><p>Die App vergleicht jeden Griff deiner ${live.length} Boulder mit dem neuen Foto.</p><div class="prog"><i id="pg"></i></div>`, (d, done) => { close = done; });
+  dlg.oncancel = e => e.preventDefault();
+  let res = null;
+  try { res = await runWallMatch(W.img, newImg, holds, points, p => { const el = $('#pg'); if (el) el.style.width = `${Math.round(p * 100)}%`; }); }
+  catch (e) { res = null; }
+  dlg.oncancel = null; close(); await shown;
+  if (!res?.ok) {
+    const force = await ask('Wand nicht wiedererkannt', `Das neue Foto lässt sich nicht mit der alten Wand abgleichen. Ersetzt du es trotzdem, kommen alle ${live.length} Boulder unter „Abgebaut“.`, 'Trotzdem ersetzen', true);
+    return force ? { live, keep: [], gone: live, res: null } : null;
+  }
+  const byId = new Map(res.holds.map(h => [h.id, h]));
+  const keep = [], gone = [];
+  for (const b of live) {
+    const miss = b.holds.filter((h, i) => !byId.get(`${b.id}:${i}`)?.ok).length;
+    (miss ? gone : keep).push(b); b._miss = miss;
+  }
+  const ok = await openDialog(`<h3>Neue Wand</h3>
+    <p>${keep.length === live.length ? `Alle ${live.length} Boulder passen auf die neue Wand und werden übernommen.` : `${keep.length} von ${live.length} Bouldern passen auf die neue Wand und werden übernommen.`}</p>
+    ${gone.length ? `<p>Bei ${gone.length === 1 ? 'diesem Boulder fehlen' : 'diesen Bouldern fehlen'} Griffe. ${gone.length === 1 ? 'Er kommt' : 'Sie kommen'} unter „Abgebaut“ und ${gone.length === 1 ? 'bleibt' : 'bleiben'} in der Rangliste:</p>
+      <ul class="golist">${gone.map(b => `<li><span class="grade g-${b.grade}">${GRADES[b.grade].label}</span><b>${esc(b.name)}</b><em>${b._miss} ${b._miss === 1 ? 'Griff fehlt' : 'Griffe fehlen'}</em></li>`).join('')}</ul>` : ''}
+    <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Neue Wand übernehmen</button></div>`,
+    (d, done) => { $('[data-x]', d).onclick = () => done(false); $('[data-ok]', d).onclick = () => done(true); });
+  live.forEach(b => delete b._miss);
+  return ok ? { live, keep, gone, res } : null;
+}
+function applyWallSwap(plan) {
+  const holds = new Map((plan.res?.holds || []).map(h => [h.id, h])), pts = new Map((plan.res?.points || []).map(p => [p.id, p.p]));
+  const keep = new Set(plan.keep.map(b => b.id)), now = Date.now();
+  for (const b of plan.live) {
+    if (keep.has(b.id)) {
+      b.holds = b.holds.map((h, i) => ({ ...h, pts: holds.get(`${b.id}:${i}`).pts }));
+      b.thumb = makeThumb(b.holds);
+    } else b.retired = now; // Vorschaubild der alten Wand bleibt
+  }
+  for (const x of S.sends) if (keep.has(x.boulderId) && pts.has(x.id)) x.pos = pts.get(x.id);
 }
 
 // ---------- Boulder-Liste ----------
 function renderList(v) {
   const me = S.me;
-  let list = [...S.boulders].sort((a, b) => b.created - a.created);
+  const nLive = S.boulders.filter(b => !b.retired).length, nGone = S.boulders.length - nLive;
+  if (!nGone) filter.retired = false;
+  let list = S.boulders.filter(b => !b.retired === !filter.retired).sort((a, b) => (b.retired || b.created) - (a.retired || a.created));
   if (filter.grade !== 'all') list = list.filter(b => b.grade === filter.grade);
   if (filter.open && me) list = list.filter(b => !sendOf(me, b.id));
   v.innerHTML = `
-    <div class="list-head"><div><h2>Boulder</h2><p>${S.boulders.length} an der Wand</p></div></div>
+    <div class="list-head"><div><h2>Boulder</h2><p>${nLive} an der Wand${nGone ? ` · ${nGone} abgebaut` : ''}</p></div></div>
     <div class="chips">
       ${[['all', 'Alle'], ...Object.entries(GRADES).map(([k, g]) => [k, g.label])].map(([k, l]) => `<button class="chip ${filter.grade === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}
       <button class="chip ${filter.open ? 'on' : ''}" data-open>Noch offen</button>
+      ${nGone ? `<button class="chip ${filter.retired ? 'on' : ''}" data-ret>Abgebaut</button>` : ''}
     </div>
     ${list.length ? `<div class="cards">${list.map(b => {
       const s = me && sendOf(me, b.id), n = sendsFor(b.id).length, setter = user(b.setter);
       return `<button class="card" data-b="${b.id}">
         <span class="th" style="background-image:url(${b.thumb})"></span>
         ${s ? `<span class="mini-stamp">${stampHtml(s.date, b.grade, 'sm')}</span>` : ''}
+        ${b.retired ? '<span class="gone-tag">Abgebaut</span>' : ''}
         <span class="meta"><h3>${esc(b.name)}</h3>
           <span class="sub"><span class="grade g-${b.grade}">${GRADES[b.grade].label}</span>
           <span>${n} ${n === 1 ? 'Send' : 'Sends'}</span>${setter ? `<span style="margin-left:auto;display:flex;align-items:center;gap:6px">${avatar(setter, 22)}${esc(setter.name)}</span>` : ''}</span></span>
       </button>`;
     }).join('')}</div>`
-    : `<div class="empty"><h3>${S.boulders.length ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${S.boulders.length ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
+    : `<div class="empty"><h3>${nLive || filter.retired ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${nLive || filter.retired ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
     <button class="fab" id="new" aria-label="Neuer Boulder"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
   $$('[data-g]', v).forEach(b => b.onclick = () => { filter.grade = b.dataset.g; render(); });
   $('[data-open]', v).onclick = () => { filter.open = !filter.open; render(); };
+  $('[data-ret]', v)?.addEventListener('click', () => { filter.retired = !filter.retired; render(); });
   $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
   $('#new', v).onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', edit: 'new' }); };
 }
@@ -895,6 +968,7 @@ function renderList(v) {
 let justSent = null;
 function renderDetail(v) {
   const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
+  if (b.retired) return renderRetired(v, b);
   const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length, setter = user(b.setter);
   const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
   v.innerHTML = `<div class="bview">
@@ -933,6 +1007,28 @@ function renderDetail(v) {
     if (!await ask('Stempel entfernen?', 'Der Send wird aus der Rangliste genommen.', 'Entfernen', true)) return;
     S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
   });
+}
+
+// Abgebaut: nur noch das Vorschaubild der alten Wand, kein Senden/Bearbeiten
+function renderRetired(v, b) {
+  const g = GRADES[b.grade], setter = user(b.setter), sends = sendsFor(b.id).filter(s => user(s.userId));
+  v.innerHTML = `<div class="bview">
+    <div class="bwall gone">${b.thumb ? `<img src="${b.thumb}" alt="">` : ''}
+      <div class="btop">
+        <button class="icon-btn glass" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>${esc(b.name)}</h2><span style="width:44px"></span>
+      </div>
+    <div class="bbar"><div class="bcard">
+      <div class="binfo">
+        <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>
+          ${setter ? `<span class="bset">${avatar(setter, 22)}<span>gesetzt von <b>${esc(setter.name)}</b></span></span>` : ''}</div>
+        <span class="norules">Abgebaut am ${fmtDate(b.retired)} · ${sends.length} ${sends.length === 1 ? 'Send' : 'Sends'}</span>
+        ${sends.length ? `<div class="gone-sends">${sends.map(s => avatar(user(s.userId), 28)).join('')}</div>` : ''}
+      </div>
+    </div></div>
+    </div>
+  </div>`;
+  $('#back', v).onclick = back;
 }
 
 // ---------- Stempel auf der Wand ----------
@@ -1024,7 +1120,7 @@ function mountWallStamps(box, view, b, insets, freshId) {
 const CYCLE = ['hand', 'foot', 'start', 'top'];
 function renderEditor(v) {
   const isNew = route.edit === 'new', orig = isNew ? null : boulder(route.edit);
-  if (!isNew && !orig) return go({ tab: 'boulders' });
+  if (!isNew && (!orig || orig.retired)) return go({ tab: 'boulders' });
   const st = { holds: orig ? orig.holds.map(h => ({ type: h.type, pts: h.pts.map(p => [...p]) })) : [], undo: [], color: false, pend: new Set() };
   v.innerHTML = `<div class="editor">
     <div class="ebar">

@@ -293,3 +293,13 @@ body.full #tabs{display:none}
 .check input{width:24px;height:24px;accent-color:var(--accent);flex:none}
 .swatches.off{opacity:.35;pointer-events:none}
 .box .hint{margin:12px 0 0;font-size:13px}
+.prog{height:8px;border-radius:99px;background:var(--bg);overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;width:0;background:var(--accent-hi);border-radius:99px;transition:width .3s}
+.golist{list-style:none;padding:0;margin:0 0 6px;display:grid;gap:8px;max-height:40vh;overflow:auto}
+.golist li{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:12px;padding:8px 10px}
+.golist b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.golist em{font-style:normal;font-size:12px;color:var(--mute)}
+.gone-tag{position:absolute;left:10px;top:10px;font-size:12px;font-weight:800;padding:3px 8px;border-radius:99px;background:rgba(0,0,0,.65);color:#fff}
+.card:has(.gone-tag) .th{filter:grayscale(.7) brightness(.8)}
+.bwall.gone img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.gone-sends{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
