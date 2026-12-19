@@ -135,6 +135,23 @@ async function checkAdmin(text) {
 const THEME_DEFAULT = '#1f4fbf';
 const THEME = { sync: false, color: THEME_DEFAULT };
 const saveTheme = () => kvSet('theme', { ...THEME });
+
+// ---------- Neu-Markierung (pro Gerät) ----------
+// Neu = von woanders dazugekommen und auf diesem Gerät noch nicht geöffnet. Alles, was vor dem ersten Start
+// dieser Funktion (oder vor dem Beitritt zur Crew) erstellt wurde, gilt als gesehen.
+const SEEN = { since: 0, ids: new Set() };
+const saveSeen = () => kvSet('seen', { since: SEEN.since, ids: [...SEEN.ids] });
+const isNew = b => !b.retired && (b.created || 0) > SEEN.since && !SEEN.ids.has(b.id);
+function markSeen(id) {
+  if (SEEN.ids.has(id)) return;
+  SEEN.ids.add(id);
+  for (const x of SEEN.ids) if (!boulder(x)) SEEN.ids.delete(x);
+  saveSeen(); updateNewBadge();
+}
+function updateNewBadge() {
+  const el = $('#tabs [data-tab="boulders"] .nb'); if (!el) return;
+  const n = S.boulders.filter(isNew).length; el.textContent = n > 9 ? '9+' : n; el.hidden = !n;
+}
 function hexHsl(hex) {
   const n = parseInt(String(hex).replace('#', '').padEnd(6, '0').slice(0, 6), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
@@ -158,6 +175,9 @@ const user = id => S.users.find(u => u.id === id);
 const boulder = id => S.boulders.find(b => b.id === id);
 const sendOf = (uid_, bid) => S.sends.find(s => s.userId === uid_ && s.boulderId === bid);
 const sendsFor = bid => S.sends.filter(s => s.boulderId === bid).sort((a, b) => a.date - b.date);
+const FLASH_BONUS = 1;
+const sendWord = s => s?.flash ? 'FLASH' : 'SENT';
+const FEEL = [[-1, 'Eher leichter'], [0, 'Passt'], [1, 'Eher schwerer']];
 
 // ---------- Wandbild ----------
 const W = { img: null, gray: null, w: 0, h: 0 };
@@ -701,7 +721,7 @@ function avatar(u, size = 36) {
   const ini = (u.name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   return `<span class="av" style="--s:${size}px;background:${esc(u.color)}">${esc(ini)}</span>`;
 }
-const stampHtml = (date, grade, cls = '') => `<span class="stamp ${cls}" style="--c:var(--${grade})">SENT<small>${fmtDate(date)}</small></span>`;
+const stampHtml = (date, grade, cls = '', flash = false) => `<span class="stamp ${cls}" style="--c:var(--${grade})">${flash ? 'FLASH' : 'SENT'}<small>${fmtDate(date)}</small></span>`;
 
 // ---------- Dialoge ----------
 const dlg = $('#dlg');
@@ -853,6 +873,7 @@ function go(r) {
 }
 $$('#tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
 $('#meBtn').onclick = chooseMe;
+$('#setBtn').onclick = () => go({ tab: 'settings' });
 // Zurück: nutzt den Browser-Verlauf, wenn die App selbst einen Eintrag angelegt hat, sonst direkt zur Liste
 function back() { if (history.state && history.state.w) history.back(); else go({ tab: 'boulders' }); }
 window.addEventListener('popstate', () => { if (route.boulder || route.edit) go({ tab: 'boulders' }); });
@@ -867,12 +888,16 @@ function render() {
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === route.tab));
   $('#tabs').style.setProperty('--i', Math.max(0, TABS.indexOf(route.tab)));
+  $('#tabs').classList.toggle('none', !TABS.includes(route.tab));
+  $('#setBtn').classList.toggle('on', route.tab === 'settings');
+  updateNewBadge();
   const v = $('#view');
   if (!W.img) return renderOnboarding(v);
   if (route.edit) return renderEditor(v);
   if (route.boulder) return renderDetail(v);
   if (route.tab === 'board') return renderBoard(v);
   if (route.tab === 'crew') return renderCrew(v);
+  if (route.tab === 'settings') return renderSettings(v);
   renderList(v);
 }
 
@@ -983,8 +1008,9 @@ function renderList(v) {
   let list = S.boulders.filter(b => !b.retired === !filter.retired).sort((a, b) => (b.retired || b.created) - (a.retired || a.created));
   if (filter.grade !== 'all') list = list.filter(b => b.grade === filter.grade);
   if (filter.open && me) list = list.filter(b => !sendOf(me, b.id));
+  const nNew = S.boulders.filter(isNew).length;
   v.innerHTML = `
-    <div class="list-head"><div><h2>Boulder</h2><p>${nLive} an der Wand${nGone ? ` · ${nGone} abgebaut` : ''}</p></div></div>
+    <div class="list-head"><div><h2>Boulder</h2><p>${nLive} an der Wand${nNew ? ` · <b class="newcount">${nNew} neu</b>` : ''}${nGone ? ` · ${nGone} abgebaut` : ''}</p></div></div>
     <div class="chips">
       ${[['all', 'Alle'], ...Object.entries(GRADES).map(([k, g]) => [k, g.label])].map(([k, l]) => `<button class="chip ${filter.grade === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}
       <button class="chip ${filter.open ? 'on' : ''}" data-open>Noch offen</button>
@@ -994,8 +1020,8 @@ function renderList(v) {
       const s = me && sendOf(me, b.id), n = sendsFor(b.id).length, setter = user(b.setter);
       return `<button class="card" data-b="${b.id}">
         <span class="th" style="background-image:url(${b.thumb})"></span>
-        ${s ? `<span class="mini-stamp">${stampHtml(s.date, b.grade, 'sm')}</span>` : ''}
-        ${b.retired ? '<span class="gone-tag">Abgebaut</span>' : ''}
+        ${s ? `<span class="mini-stamp">${stampHtml(s.date, b.grade, 'sm', s.flash)}</span>` : ''}
+        ${b.retired ? '<span class="gone-tag">Abgebaut</span>' : isNew(b) ? '<span class="new-tag">Neu</span>' : ''}
         <span class="meta"><h3>${esc(b.name)}</h3>
           <span class="sub"><span class="grade g-${b.grade}">${GRADES[b.grade].label}</span>
           <span>${n} ${n === 1 ? 'Send' : 'Sends'}</span>${setter ? `<span style="margin-left:auto;display:flex;align-items:center;gap:6px">${avatar(setter, 22)}${esc(setter.name)}</span>` : ''}</span></span>
@@ -1015,7 +1041,9 @@ let justSent = null;
 function renderDetail(v) {
   const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
   if (b.retired) return renderRetired(v, b);
+  markSeen(b.id);
   const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length, setter = user(b.setter);
+  const feel = feelSummary(b.id);
   const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
   v.innerHTML = `<div class="bview">
     <div class="bwall"><canvas id="wc"></canvas><div class="wstamps" id="ws"></div>
@@ -1029,9 +1057,10 @@ function renderDetail(v) {
         <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${pts}</span>
           ${setter ? `<span class="bset">${avatar(setter, 22)}<span>gesetzt von <b>${esc(setter.name)}</b></span></span>` : ''}</div>
         ${b.rules?.length ? `<div class="rules">${b.rules.map(r => `<span class="rule">${esc(r)}</span>`).join('')}</div>` : `<span class="norules">Keine Regeln</span>`}
+        ${feel ? `<span class="feel-sum">Grad gefühlt: ${feel}</span>` : ''}
       </div>
       ${mine
-        ? `<button class="sendit done" id="unsend" aria-label="Send entfernen"><span class="bstamp-av" style="--c:var(--${b.grade})"><span class="ws-in" style="--r:${stampRot(mine.id || b.id)}deg">${avatar(user(me), 46)}<b>SENT</b></span><small>${fmtDate(mine.date)}</small></span></button>`
+        ? `<button class="sendit done" id="unsend" aria-label="Send entfernen"><span class="bstamp-av" style="--c:var(--${b.grade})"><span class="ws-in" style="--r:${stampRot(mine.id || b.id)}deg">${avatar(user(me), 46)}<b>${sendWord(mine)}</b></span><small>${fmtDate(mine.date)}</small></span></button>`
         : `<button class="sendit" id="send">Send it<small>${n ? `${n} ${n === 1 ? 'Send' : 'Sends'}` : `+${pts}`}</small></button>`}
     </div></div>
     </div>
@@ -1046,13 +1075,44 @@ function renderDetail(v) {
   $('#send', v)?.addEventListener('click', async () => {
     if (!me) { await chooseMe(); if (!S.me) return; }
     if (sendOf(S.me, b.id)) return render();
-    S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now() });
+    const r = await sendSheet(b, null); if (!r || sendOf(S.me, b.id)) return;
+    S.sends.push({ id: uid(), userId: S.me, boulderId: b.id, date: Date.now(), ...r });
     justSent = b.id; buzz(true); await saveData(); render();
   });
   $('#unsend', v)?.addEventListener('click', async () => {
-    if (!await ask('Stempel entfernen?', 'Der Send wird aus dem Leaderboard genommen.', 'Entfernen', true)) return;
-    S.sends = S.sends.filter(s => s !== mine); await saveData(); render();
+    const r = await sendSheet(b, mine); if (!r) return;
+    if (r === 'del') {
+      if (!await ask('Stempel entfernen?', 'Der Send wird aus dem Leaderboard genommen.', 'Entfernen', true)) return;
+      S.sends = S.sends.filter(s => s !== mine);
+    } else { Object.assign(mine, r); if (r.feel === undefined) delete mine.feel; }
+    await saveData(); render();
   });
+}
+
+// Beim Senden: Flash? und wie fühlt sich der Grad an? Mit vorhandenem Send: ändern oder entfernen.
+function sendSheet(b, s) {
+  const g = GRADES[b.grade];
+  let flash = !!s?.flash, feel = s?.feel;
+  return openDialog(`<h3>${s ? 'Dein Send' : 'Send it!'}</h3>
+    <p>${esc(b.name)} · ${g.label}</p>
+    <label class="check flashpick"><input type="checkbox" id="sf" ${flash ? 'checked' : ''}><span>⚡ Flash<small>Im ersten Versuch geschafft · +${FLASH_BONUS} Punkt</small></span></label>
+    <div class="field"><span>Wie fühlt sich ${g.label} hier an? (freiwillig)</span>
+      <div class="seg feel">${FEEL.map(([k, l]) => `<button type="button" data-f="${k}" class="${feel === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="acts">${s ? '<button type="button" class="btn danger" data-del>Entfernen</button><span style="flex:1"></span>' : ''}<button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>${s ? 'Speichern' : 'Eintragen'}</button></div>`,
+    (d, done) => {
+      $('#sf', d).onchange = e => { flash = e.target.checked; buzz(); };
+      $$('[data-f]', d).forEach(x => x.onclick = () => {
+        const k = +x.dataset.f; feel = feel === k ? undefined : k; buzz();
+        $$('[data-f]', d).forEach(y => y.classList.toggle('on', +y.dataset.f === feel));
+      });
+      $('[data-x]', d).onclick = () => done(null);
+      $('[data-del]', d)?.addEventListener('click', () => done('del'));
+      $('[data-ok]', d).onclick = () => done(feel === undefined ? { flash } : { flash, feel });
+    });
+}
+function feelSummary(bid) {
+  const c = new Map(); for (const s of sendsFor(bid)) if (s.feel !== undefined && user(s.userId)) c.set(s.feel, (c.get(s.feel) || 0) + 1);
+  return FEEL.filter(([k]) => c.get(k)).map(([k, l]) => `${c.get(k)}× ${k ? l.replace('Eher ', '') : 'passt'}`).join(' · ');
 }
 
 // Abgebaut: nur noch das Vorschaubild der alten Wand, kein Senden/Bearbeiten
@@ -1143,13 +1203,13 @@ function mountWallStamps(box, view, b, insets, freshId) {
       if (!d || e.pointerId !== d.id) return;
       const { s, moved } = d; d = null; el.classList.remove('drag');
       if (moved) { s.pos = [+s.pos[0].toFixed(4), +s.pos[1].toFixed(4)]; buzz(); saveData(); }
-      else { const u = user(s.userId); toast(`${u?.name || '?'} · ${fmtDate(s.date)}`); }
+      else { const u = user(s.userId); toast(`${u?.name || '?'} · ${s.flash ? 'Flash · ' : ''}${fmtDate(s.date)}`); }
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   }
   box.innerHTML = list().map(s => {
     const u = user(s.userId);
-    return `<button class="wstamp${s.id === freshId ? ' fresh' : ''}" data-s="${s.id}" style="--c:var(--${b.grade});--r:${stampRot(s.id)}deg" aria-label="Stempel von ${esc(u.name)}"><span class="ws-in">${avatar(u, 40)}<b>SENT</b></span></button>`;
+    return `<button class="wstamp${s.id === freshId ? ' fresh' : ''}" data-s="${s.id}" style="--c:var(--${b.grade});--r:${stampRot(s.id)}deg" aria-label="Stempel von ${esc(u.name)}"><span class="ws-in">${avatar(u, 40)}<b>${sendWord(s)}</b></span></button>`;
   }).join('');
   $$('.wstamp', box).forEach(el => { els.set(el.dataset.s, el); dragStamp(el, el.dataset.s); });
   const update = () => {
@@ -1289,34 +1349,44 @@ let period = 'all';
 function renderBoard(v) {
   const since = period === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : 0;
   const rows = S.users.map(u => {
-    const c = { warmup: 0, solid: 0, project: 0 }; let pts = 0;
-    S.sends.filter(s => s.userId === u.id && s.date >= since).forEach(s => { const b = boulder(s.boulderId); if (b) { c[b.grade]++; pts += GRADES[b.grade].pts; } });
-    return { u, c, pts, n: c.warmup + c.solid + c.project };
+    const c = { warmup: 0, solid: 0, project: 0 }; let pts = 0, fl = 0;
+    S.sends.filter(s => s.userId === u.id && s.date >= since).forEach(s => {
+      const b = boulder(s.boulderId); if (!b || (period === 'wall' && b.retired)) return;
+      c[b.grade]++; pts += GRADES[b.grade].pts; if (s.flash) { fl++; pts += FLASH_BONUS; }
+    });
+    return { u, c, pts, fl, n: c.warmup + c.solid + c.project };
   }).sort((a, b) => b.pts - a.pts || b.c.project - a.c.project || b.n - a.n || a.u.name.localeCompare(b.u.name));
   const top = rows.filter(r => r.pts > 0).slice(0, 3);
   v.innerHTML = `
-    <div class="list-head"><div><h2>Leaderboard</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : 'Seit Tag eins'}</p></div></div>
-    <div class="chips"><button class="chip ${period === 'all' ? 'on' : ''}" data-p="all">Gesamt</button><button class="chip ${period === 'month' ? 'on' : ''}" data-p="month">Dieser Monat</button></div>
+    <div class="list-head"><div><h2>Leaderboard</h2><p>${period === 'month' ? new Date().toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : period === 'wall' ? 'Nur Boulder, die gerade an der Wand sind' : 'Seit Tag eins'}</p></div></div>
+    <div class="chips">${[['all', 'Gesamt'], ['wall', 'Aktuelle Wand'], ['month', 'Dieser Monat']].map(([k, l]) => `<button class="chip ${period === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
     ${top.length >= 2 ? `<div class="podium">${[1, 0, 2].map(i => top[i] ? `<div class="pod p${i + 1}">${avatar(top[i].u, i ? 44 : 56)}<b>${esc(top[i].u.name)}</b><span>${top[i].pts} P</span><div class="bar">${i + 1}</div></div>` : '<div></div>').join('')}</div>` : ''}
     <div class="board">${rows.length ? rows.map((r, i) => `<div class="rank ${r.u.id === S.me ? 'mine' : ''}">
       <span class="no">${i + 1}</span>${avatar(r.u, 42)}
-      <span class="who"><b>${esc(r.u.name)}</b><span>${Object.keys(GRADES).map(k => `<em class="g-${k}">${r.c[k]}× ${GRADES[k].label}</em>`).join('')}</span></span>
+      <span class="who"><b>${esc(r.u.name)}</b><span>${Object.keys(GRADES).map(k => `<em class="g-${k}">${r.c[k]}× ${GRADES[k].label}</em>`).join('')}${r.fl ? `<em class="fl">${r.fl}× ⚡</em>` : ''}</span></span>
       <span class="pts">${r.pts}<small>Punkte</small></span></div>`).join('')
       : '<div class="empty"><h3>Noch niemand da</h3><p>Leg in der Crew Personen an.</p></div>'}</div>
-    <div class="ptsinfo">${Object.values(GRADES).map(g => `<span>${g.label} = ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>`).join('<span>·</span>')}</div>`;
+    <div class="ptsinfo">${Object.values(GRADES).map(g => `<span>${g.label} = ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>`).join('<span>·</span>')}<span>·</span><span>Flash = +${FLASH_BONUS}</span></div>`;
   $$('[data-p]', v).forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
 }
 
-// ---------- Crew & Einstellungen ----------
+// ---------- Crew ----------
 function renderCrew(v) {
   v.innerHTML = `
     <div class="list-head"><div><h2>Crew</h2><p>${S.users.length} ${S.users.length === 1 ? 'Person' : 'Personen'} · kein Login nötig</p></div></div>
     <div class="crew">${S.users.map(u => {
       const n = S.sends.filter(s => s.userId === u.id).length, set = S.boulders.filter(b => b.setter === u.id).length;
-      return `<button class="person" data-u="${u.id}">${avatar(u, 44)}<span class="n">${esc(u.name)}<span>${n} Sends · ${set} geschraubt</span></span>${u.id === S.me ? '<span class="tag">Ich</span>' : ''}</button>`;
+      return `<button class="person" data-u="${u.id}">${avatar(u, 44)}<span class="n">${esc(u.name)}<span>${n} ${n === 1 ? "Send" : "Sends"} · ${set} geschraubt</span></span>${u.id === S.me ? '<span class="tag">Ich</span>' : ''}</button>`;
     }).join('')}
-    <button class="btn ghost wide" id="add">+ Person hinzufügen</button></div>
-    <h3 style="margin:28px 0 10px;font-size:20px">Farbe der App</h3>
+    <button class="btn ghost wide" id="add">+ Person hinzufügen</button></div>`;
+  $$('[data-u]', v).forEach(b => b.onclick = async () => { await editPerson(user(b.dataset.u)); renderMe(); render(); });
+  $('#add', v).onclick = async () => { const u = await editPerson(); if (u && !S.me) { S.me = u.id; saveMe(); } renderMe(); render(); };
+}
+// ---------- Einstellungen ----------
+function renderSettings(v) {
+  v.innerHTML = `
+    <div class="list-head"><div><h2>Einstellungen</h2><p>Farbe, Wand, Synchronisation &amp; Admin</p></div></div>
+    <h3 style="margin:8px 0 10px;font-size:20px">Farbe der App</h3>
     <div class="box theme">
       <label class="check"><input type="checkbox" id="tsync" ${THEME.sync ? 'checked' : ''}><span>Mit meiner Avatarfarbe synchronisieren</span></label>
       <div class="swatches ${THEME.sync ? 'off' : ''}" id="tsw">${[THEME_DEFAULT, ...COLORS].map(c => `<button type="button" data-tc="${c}" style="background:${c}" class="${!THEME.sync && c === THEME.color ? 'on' : ''}" aria-label="Farbe ${c}"></button>`).join('')}<label class="cpick ${THEME.sync || [THEME_DEFAULT, ...COLORS].includes(THEME.color) ? '' : 'on'}" aria-label="Eigene Farbe" style="--c:${esc(THEME.color)}"><input type="color" id="tpc" value="${esc(THEME.color)}"></label></div>
@@ -1346,8 +1416,6 @@ function renderCrew(v) {
     </div>
     <h3 style="margin:28px 0 10px;font-size:20px">Als App installieren</h3>
     <div class="box"><p><b style="color:var(--ink)">iPhone/iPad:</b> In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“.<br><b style="color:var(--ink)">Android:</b> Im Chrome-Menü „App installieren“ wählen.<br><b style="color:var(--ink)">Computer:</b> Install-Symbol in der Adressleiste.</p></div>`;
-  $$('[data-u]', v).forEach(b => b.onclick = async () => { await editPerson(user(b.dataset.u)); renderMe(); render(); });
-  $('#add', v).onclick = async () => { const u = await editPerson(); if (u && !S.me) { S.me = u.id; saveMe(); } renderMe(); render(); };
   $('#wall', v).onclick = changeWall;
   const setTheme = (c, el) => {
     if (c) THEME.color = c;
@@ -1570,7 +1638,7 @@ async function syncLeave() {
 }
 async function shareInvite() {
   const url = inviteLink();
-  try { if (navigator.share) { await navigator.share({ title: 'Scheune', text: 'Komm in unsere Scheune-Crew! Link öffnen – oder in der installierten App unter Crew → „Einladung eingeben“ einfügen:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { if (navigator.share) { await navigator.share({ title: 'Scheune', text: 'Komm in unsere Scheune-Crew! Link öffnen – oder in der installierten App unter Einstellungen → „Einladung eingeben“ einfügen:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('Einladungslink kopiert'); }
   catch (e) { await openDialog(`<h3>Einladungslink</h3><p>Kopiere den Link und schick ihn an deine Crew:</p><input type="text" readonly value="${esc(url)}" style="width:100%"><div class="acts"><button type="button" class="btn pri" data-ok>Fertig</button></div>`, (d, done) => { $('input', d).select(); $('[data-ok]', d).onclick = () => done(true); }); }
 }
@@ -1629,8 +1697,9 @@ async function syncInit() {
 if (location.search.includes('debug')) { Object.assign(window, { __S: S, __W: W, __SY: SY, __syncNow: syncNow, __saveData: saveData, __invite: inviteLink }); window.__wv = () => active; window.__detect = detectHold; window.__sam = samDetect; window.__samS = SAM; }
 (async () => {
   idb = await openDB();
-  const [wall, data, me, theme] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me'), kvGet('theme')]);
+  const [wall, data, me, theme, seen] = await Promise.all([kvGet('wall'), kvGet('data'), kvGet('me'), kvGet('theme'), kvGet('seen')]);
   if (theme) Object.assign(THEME, theme);
+  if (seen) { SEEN.since = seen.since || 0; SEEN.ids = new Set(seen.ids || []); } else { SEEN.since = Date.now(); saveSeen(); }
   if (data) Object.assign(S, { boulders: data.boulders || [], users: data.users || [], sends: data.sends || [], cfg: data.cfg || {} });
   S.me = me && S.users.some(u => u.id === me) ? me : null;
   if (wall?.image) { S.wall = wall; try { await setWallImage(wall.image); } catch (e) { S.wall = null; } }

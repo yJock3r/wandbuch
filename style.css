@@ -303,3 +303,24 @@ body.full #tabs{display:none}
 .card:has(.gone-tag) .th{filter:grayscale(.7) brightness(.8)}
 .bwall.gone img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .gone-sends{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+
+/* Einstellungen, Neu-Markierung, Flash */
+.topr{display:flex;align-items:center;gap:8px}
+#setBtn{border-radius:50%;color:var(--mute)}
+#setBtn.on{color:var(--accent-hi);box-shadow:inset 0 0 0 2px var(--accent)}
+#tabs.none .ind{opacity:0}
+#tabs .nb{position:absolute;top:5px;left:calc(50% + 7px);min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:var(--accent-hi);color:#111;font-size:10.5px;font-weight:900;line-height:17px;text-align:center;box-shadow:0 0 0 2px rgba(28,29,33,.9)}
+#tabs .nb[hidden]{display:none}
+.new-tag{position:absolute;left:10px;top:10px;font-size:12px;font-weight:900;letter-spacing:.03em;padding:3px 9px;border-radius:99px;background:var(--accent-hi);color:#111;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.newcount{color:var(--accent-hi);font-weight:800}
+.feel-sum{color:#fffc;font-size:12.5px;text-shadow:0 1px 4px #000}
+.flashpick{margin:4px 0 6px;padding:12px 14px;border-radius:14px;background:var(--bg);border:2px solid var(--line)}
+.flashpick:has(input:checked){border-color:var(--accent-hi)}
+.flashpick span{display:grid;gap:2px;font-size:17px;font-weight:800}
+.flashpick small{font-size:12.5px;font-weight:600;color:var(--mute)}
+.seg.feel button{--g:var(--accent-hi);min-height:46px;font-size:14px}
+.board em.fl{color:var(--accent-hi)}
+#brand{white-space:nowrap}
+.topr{min-width:0}
+.me{min-width:0;max-width:min(52vw,240px)}
+.me>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -17,7 +17,7 @@ Die App ist eine installierbare Web-App (PWA). Auf GitHub Pages öffnen und dann
 1. Kostenloses Projekt auf https://supabase.com anlegen.
 2. Im Projekt unter **SQL Editor** den Inhalt von [`server/supabase.sql`](server/supabase.sql) ausführen.
 3. Unter **Project Settings → API** die *Project URL* und den *Publishable key* (bzw. *anon public*) in [`config.js`](config.js) eintragen.
-4. In der App unter **Crew → Crew starten** einen Einladungslink erzeugen und an alle schicken.
+4. In der App unter **Einstellungen (Zahnrad) → Crew starten** einen Einladungslink erzeugen und an alle schicken.
 
 Der Crew-Code im Link ist der Schlüssel zu euren Daten: nur an die Crew weitergeben.
 
