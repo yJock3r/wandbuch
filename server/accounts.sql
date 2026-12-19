@@ -33,6 +33,7 @@ create table if not exists public.wandbuch_sessions (
   expires timestamptz not null,
   long boolean not null default false
 );
+alter table public.wandbuch_sessions add column if not exists seen timestamptz not null default now();
 alter table public.wandbuch_rows add column if not exists owner uuid;
 
 alter table public.wandbuch_accounts enable row level security;
@@ -48,8 +49,10 @@ begin
   if not found then raise exception 'auth'; end if;
   select * into a from wandbuch_accounts where id = s.account;
   if not found then raise exception 'auth'; end if;
-  if s.long and s.expires < now() + interval '300 days' then
-    update wandbuch_sessions set expires = now() + interval '365 days' where token_hash = s.token_hash;
+  -- „Angemeldet bleiben“: läuft erst nach 120 Tagen ohne Nutzung ab (etwa wenn die App gelöscht wurde)
+  if s.seen < now() - interval '1 hour' then
+    update wandbuch_sessions set seen = now(), expires = case when s.long then now() + interval '120 days' else s.expires end
+    where token_hash = s.token_hash;
   end if;
   return a;
 end $$;
@@ -60,7 +63,7 @@ declare t text := encode(gen_random_bytes(32), 'hex');
 begin
   delete from wandbuch_sessions where expires < now();
   insert into wandbuch_sessions (token_hash, account, expires, long)
-  values (encode(digest(t, 'sha256'), 'hex'), p_acc, now() + case when p_long then interval '365 days' else interval '2 days' end, coalesce(p_long, false));
+  values (encode(digest(t, 'sha256'), 'hex'), p_acc, now() + case when p_long then interval '120 days' else interval '2 days' end, coalesce(p_long, false));
   return t;
 end $$;
 
@@ -70,7 +73,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ---------- aus der App aufrufbar ----------
-create or replace function public.wandbuch_version() returns int language sql immutable as $$ select 2 $$;
+create or replace function public.wandbuch_version() returns int language sql immutable as $$ select 3 $$;
 
 -- Vor der Registrierung: gibt es die Crew, und welche Personen haben noch keinen Account?
 create or replace function public.wandbuch_crew_info(p_crew text) returns jsonb
@@ -80,7 +83,10 @@ language sql stable security definer set search_path = public as $$
     'accounts', (select count(*) from wandbuch_accounts a where a.crew = p_crew),
     'persons', coalesce((select jsonb_agg(jsonb_build_object('id', substr(r.k, 6), 'name', r.data->>'name', 'color', r.data->>'color', 'icon', r.data->>'icon') order by r.data->>'name')
       from wandbuch_rows r where r.crew = p_crew and r.k like 'user:%' and not r.del
-        and not exists (select 1 from wandbuch_accounts a where a.crew = p_crew and a.person = substr(r.k, 6))), '[]'::jsonb));
+        and not exists (select 1 from wandbuch_accounts a where a.crew = p_crew and a.person = substr(r.k, 6))), '[]'::jsonb),
+    'taken', coalesce((select jsonb_agg(jsonb_build_object('id', substr(r.k, 6), 'name', r.data->>'name', 'color', r.data->>'color', 'icon', r.data->>'icon') order by r.data->>'name')
+      from wandbuch_rows r where r.crew = p_crew and r.k like 'user:%' and not r.del
+        and exists (select 1 from wandbuch_accounts a where a.crew = p_crew and a.person = substr(r.k, 6))), '[]'::jsonb));
 $$;
 
 create or replace function public.wandbuch_register(p_crew text, p_name text, p_pw text, p_person text, p_long boolean default true) returns jsonb
@@ -148,7 +154,9 @@ end $$;
 -- Wer hat in der Crew einen Account?
 create or replace function public.wandbuch_members(p_token text) returns jsonb
 language sql security definer set search_path = public as $$
-  select coalesce(jsonb_agg(jsonb_build_object('name', m.name, 'person', m.person, 'admin', m.admin) order by m.name_key), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('name', m.name, 'person', m.person, 'admin', m.admin,
+      'devices', (select count(*) from wandbuch_sessions x where x.account = m.id and x.expires > now()),
+      'seen', (select (extract(epoch from max(x.seen)) * 1000)::bigint from wandbuch_sessions x where x.account = m.id and x.expires > now())) order by m.name_key), '[]'::jsonb)
   from wandbuch_accounts m where m.crew = (wb_session(p_token)).crew;
 $$;
 
@@ -172,6 +180,28 @@ begin
   if not a.admin then raise exception 'forbidden'; end if;
   if p_person = a.person then raise exception 'self'; end if;
   delete from wandbuch_accounts where crew = a.crew and person = p_person;
+end $$;
+
+-- nur Admin: ein Mitglied auf allen Geräten abmelden (Login bleibt, Anmelden geht wieder)
+create or replace function public.wandbuch_admin_logout(p_token text, p_person text) returns void
+language plpgsql security definer set search_path = public as $$
+declare a wandbuch_accounts := wb_session(p_token);
+begin
+  if not a.admin then raise exception 'forbidden'; end if;
+  if not exists (select 1 from wandbuch_accounts where crew = a.crew and person = p_person) then raise exception 'unknown'; end if;
+  delete from wandbuch_sessions where account = (select id from wandbuch_accounts where crew = a.crew and person = p_person);
+end $$;
+
+-- nur Admin: Login eines Mitglieds entfernen. Person, Boulder und Stempel bleiben; die Person kann sich neu registrieren
+create or replace function public.wandbuch_admin_unlink(p_token text, p_person text) returns void
+language plpgsql security definer set search_path = public as $$
+declare a wandbuch_accounts := wb_session(p_token); m uuid;
+begin
+  if not a.admin then raise exception 'forbidden'; end if;
+  if p_person = a.person then raise exception 'self'; end if;
+  delete from wandbuch_accounts where crew = a.crew and person = p_person returning id into m;
+  if m is null then raise exception 'unknown'; end if;
+  update wandbuch_rows set owner = null where crew = a.crew and owner = m;
 end $$;
 
 -- Änderungen hochladen. Antwort: Schlüssel, die abgelehnt wurden (fehlende Rechte)
@@ -260,7 +290,7 @@ begin
     'wandbuch_set_password(text,text)', 'wandbuch_set_admin(text)',
     'wandbuch_version()', 'wandbuch_crew_info(text)', 'wandbuch_register(text,text,text,text,boolean)', 'wandbuch_login(text,text,boolean,text)',
     'wandbuch_me(text)', 'wandbuch_logout(text)', 'wandbuch_password(text,text,text)', 'wandbuch_members(text)',
-    'wandbuch_admin_reset(text,text,text)', 'wandbuch_admin_remove(text,text)',
+    'wandbuch_admin_reset(text,text,text)', 'wandbuch_admin_remove(text,text)', 'wandbuch_admin_logout(text,text)', 'wandbuch_admin_unlink(text,text)',
     'wandbuch_push2(text,jsonb)', 'wandbuch_pull2(text,bigint,int)', 'wandbuch_get(text,text[])',
     -- … auch die alten Funktionen ohne Anmeldung
     'wandbuch_push(text,jsonb)', 'wandbuch_pull(text,bigint,int)']
@@ -271,7 +301,7 @@ begin
   foreach f in array array[
     'wandbuch_version()', 'wandbuch_crew_info(text)', 'wandbuch_register(text,text,text,text,boolean)', 'wandbuch_login(text,text,boolean,text)',
     'wandbuch_me(text)', 'wandbuch_logout(text)', 'wandbuch_password(text,text,text)', 'wandbuch_members(text)',
-    'wandbuch_admin_reset(text,text,text)', 'wandbuch_admin_remove(text,text)',
+    'wandbuch_admin_reset(text,text,text)', 'wandbuch_admin_remove(text,text)', 'wandbuch_admin_logout(text,text)', 'wandbuch_admin_unlink(text,text)',
     'wandbuch_push2(text,jsonb)', 'wandbuch_pull2(text,bigint,int)', 'wandbuch_get(text,text[])']
   loop
     execute format('grant execute on function public.%s to anon, authenticated', f);

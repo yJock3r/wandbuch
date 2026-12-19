@@ -25,12 +25,13 @@ Die App ist eine installierbare Web-App (PWA). Auf GitHub Pages öffnen und dann
 ## Rechte
 
 - Jeder bearbeitet nur seine eigene Person, seine eigenen Boulder und seine eigenen Sends. Stempel verschieben darf jeder.
-- Der Admin darf alles: alle Boulder und Personen bearbeiten, Personen löschen, das Wandfoto ersetzen, Passwörter zurücksetzen.
+- Der Admin darf alles: alle Boulder und Personen bearbeiten, Personen löschen, das Wandfoto ersetzen und unter **Einstellungen → Logins verwalten** andere abmelden, Passwörter zurücksetzen oder einen Login freigeben (die Person kann sich dann neu registrieren).
+- „Angemeldet bleiben“ gilt, solange das Gerät die App mindestens alle 120 Tage öffnet. Wird die App gelöscht, ist sie auf dem Gerät sofort abgemeldet; die alte Sitzung läuft auf dem Server nach 120 Tagen ab.
 - Der Server prüft das (in `wandbuch_push2`), nicht nur die App.
 
 ## Passwort vergessen
 
-- Mitglied: Der Admin setzt es in der App neu (**Einstellungen → Passwort eines Mitglieds zurücksetzen**).
+- Mitglied: Der Admin setzt es in der App neu (**Einstellungen → Logins verwalten**).
 - Admin selbst: Im Supabase-Dashboard unter **SQL Editor** ausführen:
 
 ```sql

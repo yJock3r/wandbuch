@@ -809,6 +809,7 @@ async function editPerson(u) {
     <label class="field"><span>Name</span><input type="text" id="pn" maxlength="24" value="${esc(d.name)}" placeholder="z. B. Fabi" autocomplete="off"></label>
     <div class="field"><span>Farbe</span><div class="swatches">${COLORS.map(c => `<button type="button" data-c="${c}" style="background:${c}" class="${c === d.color ? 'on' : ''}" aria-label="Farbe ${c}"></button>`).join('')}<label class="cpick ${COLORS.includes(d.color) ? '' : 'on'}" aria-label="Eigene Farbe" style="--c:${esc(d.color)}"><input type="color" id="pc" value="${esc(d.color)}"></label></div></div>
     <div class="field"><span>Motiv</span><div class="icons" style="--c:${esc(d.color)}">${['', ...ICON_KEYS].map(k => `<button type="button" data-e="${k}" class="${k === (d.icon || d.emoji ? iconOf(d) || '' : '') ? 'on' : ''}" aria-label="${k ? AVATAR_ICONS[k][0] : 'Initialen'}" title="${k ? AVATAR_ICONS[k][0] : 'Initialen'}">${k ? iconSvg(k) : 'Aa'}</button>`).join('')}</div></div>
+    ${!isNew && isAcc() && ACC.admin && d.id !== ACC.person ? '<button type="button" class="btn ghost wide" data-login style="margin-top:4px">Login verwalten …</button>' : ''}
     <div class="acts">${!isNew && S.users.length > 1 && (!isAcc() || (ACC.admin && d.id !== ACC.person)) ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Löschen</button>' : ''}
       <button type="button" class="btn ghost" data-x>Abbrechen</button><button type="button" class="btn pri" data-ok>Speichern</button></div>`,
     (dl, done) => {
@@ -829,12 +830,14 @@ async function editPerson(u) {
       $('#phx', dl).onclick = () => { d.photo = null; pv(); };
       $('[data-x]', dl).onclick = () => done(false);
       $('[data-del]', dl)?.addEventListener('click', () => done('del'));
+      $('[data-login]', dl)?.addEventListener('click', () => done('login'));
       $('[data-ok]', dl).onclick = () => {
         const n = $('#pn', dl).value.trim(); if (!n) { $('#pn', dl).focus(); return; }
         d.name = n; done(true);
       };
       setTimeout(() => isNew && $('#pn', dl).focus(), 50);
     });
+  if (ok === 'login') { await accMember(d.id); return null; }
   if (ok === 'del') {
     if (!await checkAdmin(`Zum Löschen von ${d.name} brauchst du das Admin-Passwort.`)) return null;
     if (!await ask('Person löschen?', `${d.name} und alle Stempel von ${d.name} werden gelöscht.${isAcc() ? ` Auch der Login von ${d.name} wird entfernt.` : ''}`, 'Löschen', true)) return null;
@@ -1499,7 +1502,7 @@ function renderSettings(v) {
     if (S.cfg?.admin && !await checkAdmin('Gib zuerst das bisherige Admin-Passwort ein.')) return;
     if (await setAdminPassword(S.cfg?.admin ? 'Admin-Passwort ändern' : 'Admin-Passwort festlegen', 'Wird vor dem Löschen einer Person abgefragt und wenn beim Ersetzen des Wandfotos Boulder abgebaut werden, auf allen Geräten der Crew.')) render();
   });
-  $('#areset', v)?.addEventListener('click', accResetMember);
+  $('#areset', v)?.addEventListener('click', accMembers);
   $('#aout', v)?.addEventListener('click', accLogout);
   $('#apw', v)?.addEventListener('click', accChangePw);
   $('#imp', v)?.addEventListener('click', importData);
@@ -1792,8 +1795,9 @@ const ACC_ERR = {
   name_taken: 'Diesen Login-Namen gibt es in der Crew schon.', person_taken: 'Diese Person hat schon einen Login.',
   pw: 'Das Passwort braucht mindestens 4 Zeichen.', name: 'Der Name braucht 2 bis 40 Zeichen.', crew: 'Der Einladungslink ist ungültig.',
   forbidden: 'Das darf nur der Admin.', self: 'Deinen eigenen Login kannst du nicht löschen.', auth: 'Bitte melde dich neu an.', unknown: 'Diesen Login gibt es nicht.',
+  old_server: 'Dafür muss server/accounts.sql in Supabase noch einmal ausgeführt werden.',
 };
-const accErr = e => ACC_ERR[typeof e === 'string' ? e : e?.code] || (e?.status ? 'Der Server hat das abgelehnt.' : 'Keine Verbindung zum Server.');
+const accErr = e => ACC_ERR[typeof e === 'string' ? e : e?.code] || (e?.status === 404 ? ACC_ERR.old_server : null) || (e?.status ? 'Der Server hat das abgelehnt.' : 'Keine Verbindung zum Server.');
 
 async function accSave() {
   await kvSet('acc', { mode: ACC.mode, name: ACC.name, person: ACC.person, admin: ACC.admin, crew: ACC.crew, keep: ACC.keep, token: ACC.keep ? ACC.token : null });
@@ -1853,12 +1857,14 @@ function renderLogin(v) {
     v.innerHTML = `<div class="auth">${brand}
       <form class="auth-card" id="af" method="post" action="#" autocomplete="on">
         <h2>Anmelden</h2>
+        ${authView.note ? `<p class="hint first">${authView.note}</p>` : ''}
         <label class="field"><span>Name</span><input type="text" id="an" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(ACC.name || '')}" required></label>
         <label class="field"><span>Passwort</span><input type="password" id="ap" name="password" autocomplete="current-password" required></label>
         <label class="check"><input type="checkbox" id="ak" ${ACC.keep !== false ? 'checked' : ''}><span>Angemeldet bleiben</span></label>
         <p class="err" id="ae" hidden></p>
         <button class="btn pri wide" id="ago" type="submit">Anmelden</button>
         <p class="hint">Nach dem ersten Anmelden bietet dein iPhone an, das Passwort zu sichern. Danach reicht Face ID.</p>
+        <p class="hint">Passwort vergessen? Der Admin deiner Crew kann es zurücksetzen.</p>
       </form>
       <p class="auth-alt">Neu in der Crew? <button type="button" id="toreg">Mit Einladung registrieren</button></p>
     </div>`;
@@ -1909,14 +1915,15 @@ function renderLogin(v) {
       .catch(e => { toast(accErr(e)); authView = { mode: 'register', crew: null, info: null }; if (needLogin()) render(); });
     return;
   }
-  const info = authView.info, persons = info.persons || [];
-  if (authView.pick === null) authView.pick = persons.length ? '' : 'new';
+  const info = authView.info, persons = info.persons || [], taken = info.taken || [];
+  if (authView.pick === null) authView.pick = persons.length || taken.length ? '' : 'new';
   v.innerHTML = `<div class="auth">${brand}
     <form class="auth-card" id="rf" method="post" action="#" autocomplete="on">
       <h2>Registrieren</h2>
       ${info.accounts ? '' : '<p class="hint first">Du bist der Erste in dieser Crew und wirst <b>Admin</b>.</p>'}
-      ${persons.length ? `<div class="field"><span>Wer bist du?</span>
+      ${persons.length || taken.length ? `<div class="field"><span>Wer bist du?</span>
         <div class="claim">${persons.map(p => `<button type="button" data-p="${esc(p.id)}" class="${authView.pick === p.id ? 'on' : ''}">${avatar(p, 44)}<span>${esc(p.name || '?')}</span></button>`).join('')}
+          ${taken.map(p => `<button type="button" data-t="${esc(p.id)}" class="taken">${avatar(p, 44)}<span>${esc(p.name || '?')}</span><small>hat Login</small></button>`).join('')}
           <button type="button" data-p="new" class="${authView.pick === 'new' ? 'on' : ''}"><span class="av" style="--s:44px;background:var(--panel2);color:var(--ink)">+</span><span>Ich bin neu</span></button></div>
         <p class="hint">Wähl dich aus, dann gehören deine bisherigen Boulder und Stempel zu deinem Login.</p></div>` : ''}
       <label class="field"><span>Login-Name</span><input type="text" id="rn" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required></label>
@@ -1935,6 +1942,11 @@ function renderLogin(v) {
     const p = persons.find(x => x.id === authView.pick);
     if (p && (!nameIn.value || persons.some(x => x.name === nameIn.value))) nameIn.value = p.name || '';
     if (authView.pick === 'new' && persons.some(x => x.name === nameIn.value)) nameIn.value = '';
+  });
+  $$('[data-t]', v).forEach(b => b.onclick = () => {
+    const p = taken.find(x => x.id === b.dataset.t);
+    authView = { mode: 'login', note: `<b>${esc(p?.name || '')}</b> hat schon einen Login – melde dich damit an. Passwort vergessen? Der Admin kann es zurücksetzen oder den Login freigeben.` };
+    render();
   });
   $('#tolog', v).onclick = () => { authView = { mode: 'login' }; render(); };
   $('#rf', v).onsubmit = async e => {
@@ -1983,23 +1995,54 @@ async function accChangePw() {
   });
   if (r) toast('Passwort geändert');
 }
-// nur Admin: Passwort eines Mitglieds neu setzen
-async function accResetMember() {
+const seenText = m => !m.devices ? 'nicht angemeldet' : `${m.devices === 1 ? '1 Gerät' : m.devices + ' Geräte'}${m.seen ? ' · zuletzt ' + ago(m.seen) : ''}`;
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 60) return 'gerade eben';
+  if (m < 60 * 24) return `vor ${Math.round(m / 60)} Std.`;
+  const d = Math.round(m / 1440); return d === 1 ? 'gestern' : `vor ${d} Tagen`;
+}
+// nur Admin: alle Logins der Crew
+async function accMembers() {
   let members; try { members = await syncRpc('wandbuch_members', { p_token: ACC.token }); } catch (e) { return toast(accErr(e)); }
   const others = members.filter(m => m.person !== ACC.person);
   if (!others.length) return toast('Noch niemand sonst hat einen Login');
-  const pick = await openDialog(`<h3>Passwort zurücksetzen</h3><p>Für wen?</p>
-    <div class="crew">${others.map(m => { const u = user(m.person); return `<button type="button" class="person" data-m="${esc(m.person)}">${avatar(u || { name: m.name }, 40)}<span class="n">${esc(u?.name || m.name)}<span>Login: ${esc(m.name)}</span></span></button>`; }).join('')}</div>
-    <div class="acts"><button type="button" class="btn ghost" data-x>Abbrechen</button></div>`,
+  const pick = await openDialog(`<h3>Logins verwalten</h3><p>Wähl jemanden aus, um ihn abzumelden, sein Passwort zurückzusetzen oder seinen Login freizugeben.</p>
+    <div class="crew">${others.map(m => { const u = user(m.person); return `<button type="button" class="person" data-m="${esc(m.person)}">${avatar(u || { name: m.name }, 40)}<span class="n">${esc(u?.name || m.name)}<span>Login: ${esc(m.name)}${m.devices !== undefined ? ' · ' + esc(seenText(m)) : ''}</span></span></button>`; }).join('')}</div>
+    <div class="acts"><button type="button" class="btn ghost" data-x>Schließen</button></div>`,
     (d, done) => { $$('[data-m]', d).forEach(b => b.onclick = () => done(b.dataset.m)); $('[data-x]', d).onclick = () => done(null); });
-  if (!pick) return;
-  const m = others.find(x => x.person === pick);
-  const r = await pwDialog('Neues Passwort', `Für ${m.name}. Gib es danach weiter. Alle Geräte von ${m.name} werden abgemeldet.`, ['Neues Passwort', 'Nochmal eingeben'], async ([a, b]) => {
-    if (a.length < 4) return 'Mindestens 4 Zeichen';
-    if (a !== b) return 'Die beiden Eingaben sind verschieden';
-    try { await syncRpc('wandbuch_admin_reset', { p_token: ACC.token, p_person: pick, p_new: a }); return null; } catch (e) { return accErr(e); }
-  });
-  if (r) toast(`Passwort für ${m.name} gesetzt`);
+  if (pick) await accMember(pick, members);
+}
+// nur Admin: Login einer Person verwalten
+async function accMember(pid, members) {
+  if (!members) try { members = await syncRpc('wandbuch_members', { p_token: ACC.token }); } catch (e) { return toast(accErr(e)); }
+  const m = members.find(x => x.person === pid), u = user(pid), nm = u?.name || m?.name || '?';
+  if (!m) return toast(`${nm} hat noch keinen Login. Schick ${nm} den Einladungslink.`);
+  const r = await openDialog(`<div class="acc-head">${avatar(u || { name: m.name }, 56)}<div><h3>${esc(nm)}</h3><p>Login: <b>${esc(m.name)}</b>${m.devices !== undefined ? '<br>' + esc(seenText(m)) : ''}</p></div></div>
+    <div class="acc-list">
+      <button type="button" class="btn wide" data-a="out">Überall abmelden</button>
+      <button type="button" class="btn wide" data-a="pw">Passwort zurücksetzen</button>
+      <button type="button" class="btn danger wide" data-a="free">Login freigeben</button>
+    </div>
+    <p class="hint">Abmelden: ${esc(nm)} meldet sich mit Name und Passwort wieder an.<br>Login freigeben: Der Login wird gelöscht, ${esc(nm)} mit allen Bouldern und Stempeln bleibt. ${esc(nm)} kann sich danach neu registrieren und sich wieder auswählen.</p>
+    <div class="acts"><button type="button" class="btn ghost" data-x>Schließen</button></div>`,
+    (d, done) => { $$('[data-a]', d).forEach(b => b.onclick = () => done(b.dataset.a)); $('[data-x]', d).onclick = () => done(null); });
+  if (r === 'out') {
+    if (!await ask(`${nm} abmelden?`, `${nm} wird auf allen Geräten abgemeldet und muss sich neu anmelden.`, 'Abmelden', true)) return;
+    try { await syncRpc('wandbuch_admin_logout', { p_token: ACC.token, p_person: pid }); toast(`${nm} ist überall abgemeldet`); } catch (e) { toast(accErr(e)); }
+  }
+  if (r === 'pw') {
+    const ok = await pwDialog('Neues Passwort', `Für ${m.name}. Gib es danach weiter. Alle Geräte von ${nm} werden abgemeldet.`, ['Neues Passwort', 'Nochmal eingeben'], async ([a, b]) => {
+      if (a.length < 4) return 'Mindestens 4 Zeichen';
+      if (a !== b) return 'Die beiden Eingaben sind verschieden';
+      try { await syncRpc('wandbuch_admin_reset', { p_token: ACC.token, p_person: pid, p_new: a }); return null; } catch (e) { return accErr(e); }
+    });
+    if (ok) toast(`Passwort für ${nm} gesetzt`);
+  }
+  if (r === 'free') {
+    if (!await ask(`Login von ${nm} freigeben?`, `Der Login „${m.name}“ wird gelöscht und ${nm} überall abgemeldet. ${nm} selbst, die Boulder und die Stempel bleiben. Danach kann sich ${nm} über den Einladungslink neu registrieren.`, 'Freigeben', true)) return;
+    try { await syncRpc('wandbuch_admin_unlink', { p_token: ACC.token, p_person: pid }); toast(`Login von ${nm} freigegeben`); render(); } catch (e) { toast(accErr(e)); }
+  }
 }
 // Einstellungen im Account-Modus
 function accSyncHtml() {
@@ -2011,8 +2054,8 @@ function accSyncHtml() {
 function accAdminHtml() {
   return `<h3 style="margin:28px 0 10px;font-size:20px">Admin</h3>
     <div class="box">${ACC.admin
-      ? `<p>Du bist Admin: Du kannst alle Boulder und Personen bearbeiten, Personen löschen, das Wandfoto ersetzen und Passwörter zurücksetzen.</p>
-         <button class="btn" id="areset">Passwort eines Mitglieds zurücksetzen</button>`
+      ? `<p>Du bist Admin: Du kannst alle Boulder und Personen bearbeiten, Personen löschen, das Wandfoto ersetzen und andere abmelden, ihr Passwort zurücksetzen oder ihren Login freigeben.</p>
+         <button class="btn" id="areset">Logins verwalten</button>`
       : '<p>Wandfoto ersetzen, Personen löschen und Passwörter zurücksetzen kann nur der Admin.</p>'}</div>`;
 }
 // Crew-Liste: wer ist Admin, wer hat noch keinen Login?
@@ -2023,6 +2066,7 @@ async function crewTags(v) {
     const m = by.get(el.dataset.t);
     if (m?.admin) el.insertAdjacentHTML('beforeend', '<span class="tag adm">Admin</span>');
     if (!m) el.insertAdjacentHTML('beforeend', '<span class="tag off">ohne Login</span>');
+    else if (ACC.admin && m.devices === 0) el.insertAdjacentHTML('beforeend', '<span class="tag off">abgemeldet</span>');
   });
 }
 // Änderungen, die der Server abgelehnt hat (fehlende Rechte): Stand vom Server übernehmen

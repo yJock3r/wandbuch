@@ -358,3 +358,6 @@ body.login #view{padding-top:calc(24px + var(--safe-t))}
 .tag.adm{background:var(--accent-hi);color:#111}
 .tag.off{background:var(--panel2);color:var(--mute)}
 .crew-note{color:var(--mute);font-size:14px;margin:14px 4px 0}
+
+.claim .taken{opacity:.55}
+.claim .taken small{display:block;font-size:11px;color:var(--mut);margin-top:-2px}
