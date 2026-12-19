@@ -1,6 +1,6 @@
 {
-  "name": "Wandbuch",
-  "short_name": "Wandbuch",
+  "name": "Scheune",
+  "short_name": "Scheune",
   "description": "Boulder auf der eigenen Wand erstellen, abstempeln und vergleichen.",
   "start_url": "./",
   "scope": "./",

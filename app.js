@@ -1,4 +1,4 @@
-/* Wandbuch – Boulder auf der eigenen Wand. Lokal (IndexedDB) mit optionaler Crew-Synchronisation, kein Login. */
+/* Scheune (intern: wandbuch) – Boulder auf der eigenen Wand. Lokal (IndexedDB) mit optionaler Crew-Synchronisation, kein Login. */
 'use strict';
 {
 // ---------- Konstanten ----------
@@ -1232,14 +1232,14 @@ function exportData() {
   const data = { app: 'wandbuch', version: 1, exported: Date.now(), wall: S.wall, boulders: S.boulders, users: S.users, sends: S.sends };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = `wandbuch-${new Date().toLocaleDateString('sv-SE')}.json`;
+  a.download = `scheune-${new Date().toLocaleDateString('sv-SE')}.json`;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 async function importData() {
   const f = await pickFile($('#jsonPick')); if (!f) return;
   let d; try { d = JSON.parse(await f.text()); } catch (e) { return toast('Datei konnte nicht gelesen werden'); }
-  if (d?.app !== 'wandbuch') return toast('Das ist kein Wandbuch-Backup');
+  if (d?.app !== 'wandbuch') return toast('Das ist kein Scheune-Backup');
   const merge = (a, b, newer) => { const m = new Map(a.map(x => [x.id, x])); (b || []).forEach(x => { const o = m.get(x.id); if (!o || newer(x, o)) m.set(x.id, x); }); return [...m.values()]; };
   const byUpd = (x, o) => (x.updated || x.created || 0) >= (o.updated || o.created || 0);
   if (d.wall?.image && (!S.wall || (d.wall.updated || 0) > (S.wall.updated || 0))) { S.wall = d.wall; await kvSet('wall', S.wall); await setWallImage(S.wall.image); }
@@ -1412,7 +1412,7 @@ async function syncLeave() {
 }
 async function shareInvite() {
   const url = inviteLink();
-  try { if (navigator.share) { await navigator.share({ title: 'Wandbuch', text: 'Komm in unsere Wandbuch-Crew! Link öffnen – oder in der installierten App unter Crew → „Einladung eingeben“ einfügen:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { if (navigator.share) { await navigator.share({ title: 'Scheune', text: 'Komm in unsere Scheune-Crew! Link öffnen – oder in der installierten App unter Crew → „Einladung eingeben“ einfügen:', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('Einladungslink kopiert'); }
   catch (e) { await openDialog(`<h3>Einladungslink</h3><p>Kopiere den Link und schick ihn an deine Crew:</p><input type="text" readonly value="${esc(url)}" style="width:100%"><div class="acts"><button type="button" class="btn pri" data-ok>Fertig</button></div>`, (d, done) => { $('input', d).select(); $('[data-ok]', d).onclick = () => done(true); }); }
 }

@@ -1,6 +1,6 @@
-# Wandbuch
+# Scheune
 
-Boulderwand Scheune – Boulder auf einem Foto der eigenen Wand erstellen, senden und abstempeln.
+Die Boulder-App für unsere Wand in der Scheune: Boulder auf einem Foto der eigenen Wand erstellen, senden und abstempeln.
 
 - Griffe antippen: Die KI (MobileSAM, läuft lokal im Browser) erkennt die Form des Griffs.
 - Nochmal tippen ändert die Art: Griff → Tritt → Start → Top → abgewählt.
