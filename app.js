@@ -788,7 +788,7 @@ if (CAN_VIBRATE) document.addEventListener('pointerdown', e => {
 if (IS_IOS && !CAN_VIBRATE) {
   // Nur Knöpfe, auf denen niemand zu scrollen anfängt: Ein Schalter fängt auch Wischbewegungen ab,
   // auf Boulder-Karten, Listen oder Chips würde Scrollen dann den Knopf auslösen.
-  const HAP_SEL = '#top button,#tabs button,.fab,.icon-btn,.tbtn,.seg button,#dlg .acts button,#dlg .acc-list button';
+  const HAP_SEL = '#top button,#tabs button,.fab,.icon-btn,.tbtn,.bhandle,.seg button,#dlg .acts button,#dlg .acc-list button';
   const addHap = el => {
     if (el.hapEl?.parentNode === el || el.closest('a,label,.hap-off,.wstamp')) return;
     const i = document.createElement('input');
@@ -1088,6 +1088,7 @@ function renderList(v) {
 
 // ---------- Boulder-Detail ----------
 let justSent = null;
+let barHidden = null; // Boulder, bei dem die untere Leiste eingeklappt ist
 function renderDetail(v) {
   const b = boulder(route.boulder); if (!b) return go({ tab: 'boulders' });
   if (b.retired) return renderRetired(v, b);
@@ -1095,14 +1096,17 @@ function renderDetail(v) {
   const me = S.me, mine = me && sendOf(me, b.id), g = GRADES[b.grade], n = sendsFor(b.id).length, setter = user(b.setter);
   const feel = feelSummary(b.id);
   const pts = `${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}`;
-  v.innerHTML = `<div class="bview">
+  if (barHidden !== b.id) barHidden = null;
+  v.innerHTML = `<div class="bview ${barHidden ? 'bar-off' : ''}">
     <div class="bwall"><canvas id="wc"></canvas><div class="wstamps" id="ws"></div>
       <div class="btop">
         <button class="icon-btn glass" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
         <h2>${esc(b.name)}</h2>
         ${canEditBoulder(b) ? '<button class="icon-btn glass" id="edit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>' : '<span style="width:44px"></span>'}
       </div>
-    <div class="bbar"><div class="bcard">
+    <div class="bbar">
+      <button class="bhandle glass" id="bhide" aria-label="${barHidden ? 'Leiste einblenden' : 'Leiste ausblenden'}"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div class="bcard">
       <div class="binfo">
         <div class="bmeta"><span class="grade g-${b.grade}">${g.label} · ${pts}</span>
           ${setter ? `<span class="bset">${avatar(setter, 22)}<span>gesetzt von <b>${esc(setter.name)}</b></span></span>` : ''}</div>
@@ -1116,12 +1120,27 @@ function renderDetail(v) {
     </div>
   </div>`;
   const fresh = mine && justSent === b.id ? mine.id : null; justSent = null;
-  const insets = () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: $('.bbar', v)?.offsetHeight || 0 });
+  const insets = () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: barHidden ? 0 : $('.bbar', v)?.offsetHeight || 0 });
   let wallStamps = null;
   active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets, view: keepView, onDraw: () => wallStamps?.update() });
   active.boulderId = b.id;
   wallStamps = mountWallStamps($('#ws', v), active, b, insets, fresh);
   $('#back', v).onclick = back;
+  // untere Leiste ein-/ausklappen (Antippen des Griffs oder nach unten/oben wischen)
+  const setBar = off => {
+    barHidden = off ? b.id : null;
+    $('.bview', v).classList.toggle('bar-off', off);
+    $('#bhide', v).setAttribute('aria-label', off ? 'Leiste einblenden' : 'Leiste ausblenden');
+    if (active) { active.clampPan?.(); active.draw(); }
+  };
+  $('#bhide', v).onclick = () => setBar(!barHidden);
+  let sw = null;
+  $('.bbar', v).addEventListener('pointerdown', e => { sw = { y: e.clientY, id: e.pointerId }; });
+  $('.bbar', v).addEventListener('pointerup', e => {
+    if (!sw || e.pointerId !== sw.id) return; const dy = e.clientY - sw.y; sw = null;
+    if (dy > 40 && !barHidden) setBar(true); else if (dy < -40 && barHidden) setBar(false);
+  });
+  $('.bbar', v).addEventListener('pointercancel', () => { sw = null; });
   $('#edit', v)?.addEventListener('click', () => go({ tab: 'boulders', edit: b.id }));
   $('#send', v)?.addEventListener('click', async () => {
     if (!me) { await chooseMe(); if (!S.me) return; }

@@ -397,3 +397,14 @@ body.login #view{padding-top:calc(24px + var(--safe-t))}
 .srow .gone{color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:1px 8px}
 .srow .stamp{flex:none;transform:rotate(-10deg)}
 .rank[data-u],.pod[data-u]{cursor:pointer}
+
+/* untere Leiste im Boulder ausblendbar */
+.bbar{transition:transform .38s cubic-bezier(.2,.8,.2,1)}
+.bview.bar-off .bbar{transform:translateY(calc(100% - var(--safe-b) - 6px))}
+.bhandle{position:absolute;left:50%;top:-34px;width:56px;height:28px;margin-left:-28px;border-radius:999px;display:grid;place-items:center;background-color:rgba(28,29,33,.5);background:var(--glass-bg);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:var(--glass-edge),var(--glass-shadow)}
+.bhandle::before{content:"";position:absolute;inset:-10px -14px}
+.bhandle svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform .38s cubic-bezier(.2,.8,.2,1)}
+.bview.bar-off .bhandle svg{transform:rotate(180deg)}
+.bview.bar-off .bcard{opacity:0;pointer-events:none;transition:opacity .2s}
+.bbar .bcard{transition:opacity .25s}
+@media (prefers-reduced-motion:reduce){.bbar,.bhandle svg{transition:none}}
