@@ -1890,6 +1890,7 @@ function renderLogin(v) {
   if (!authView.crew) {
     v.innerHTML = `<div class="auth">${brand}
       <div class="auth-card"><h2>Registrieren</h2>
+        <button type="button" class="btn ghost wide tolog" style="margin-bottom:14px">Ich hab schon einen Login – Anmelden</button>
         <p>Füge den Einladungslink ein, den du aus deiner Crew bekommen hast.</p>
         <label class="field"><span>Einladungslink</span><input type="text" id="ic" placeholder="https://…#crew=…" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
         <p class="err" id="ie" hidden>Darin ist kein gültiger Einladungslink.</p>
@@ -1905,7 +1906,7 @@ function renderLogin(v) {
       if (!await ask('Neue Crew starten?', 'Du bekommst eine eigene, leere Crew und bist dort Admin. Willst du zu deinen Freunden, nimm stattdessen deren Einladungslink.', 'Neue Crew')) return;
       authView = { mode: 'register', crew: newCrewCode(), info: { exists: false, accounts: 0, persons: [] }, pick: null }; render();
     };
-    $('#tolog', v).onclick = () => { authView = { mode: 'login' }; render(); };
+    $$('#tolog, .tolog', v).forEach(b => b.onclick = () => { authView = { mode: 'login' }; render(); });
     return;
   }
   if (!authView.info) {
@@ -1920,6 +1921,7 @@ function renderLogin(v) {
   v.innerHTML = `<div class="auth">${brand}
     <form class="auth-card" id="rf" method="post" action="#" autocomplete="on">
       <h2>Registrieren</h2>
+      ${info.accounts ? '<button type="button" class="btn ghost wide tolog" style="margin-bottom:14px">Ich hab schon einen Login – Anmelden</button>' : ''}
       ${info.accounts ? '' : '<p class="hint first">Du bist der Erste in dieser Crew und wirst <b>Admin</b>.</p>'}
       ${persons.length || taken.length ? `<div class="field"><span>Wer bist du?</span>
         <div class="claim">${persons.map(p => `<button type="button" data-p="${esc(p.id)}" class="${authView.pick === p.id ? 'on' : ''}">${avatar(p, 44)}<span>${esc(p.name || '?')}</span></button>`).join('')}
@@ -1948,7 +1950,7 @@ function renderLogin(v) {
     authView = { mode: 'login', note: `<b>${esc(p?.name || '')}</b> hat schon einen Login – melde dich damit an. Passwort vergessen? Der Admin kann es zurücksetzen oder den Login freigeben.` };
     render();
   });
-  $('#tolog', v).onclick = () => { authView = { mode: 'login' }; render(); };
+  $$('#tolog, .tolog', v).forEach(b => b.onclick = () => { authView = { mode: 'login' }; render(); });
   $('#rf', v).onsubmit = async e => {
     e.preventDefault();
     const err = $('#re', v), btn = $('#rgo', v), name = nameIn.value.trim(), pw = $('#rp', v).value, keep = $('#rk', v).checked;
