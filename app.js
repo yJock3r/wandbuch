@@ -903,7 +903,7 @@ addEventListener('pointerdown', e => touching.add(e.pointerId), true);
 const release = e => { touching.delete(e.pointerId); if (!touching.size && SY.renderLater && !route.edit && !dlg.open) setTimeout(() => { if (!touching.size && SY.renderLater) render(); }, 50); };
 addEventListener('pointerup', release, true); addEventListener('pointercancel', release, true);
 dlg.addEventListener('close', () => setTimeout(() => { if (SY.renderLater && !dlg.open && !route.edit && !touching.size) render(); }, 0));
-const TABS = ['boulders', 'board', 'crew'];
+const TABS = ['boulders', 'sends', 'board', 'crew'];
 function go(r) {
   const from = TABS.indexOf(route.tab), to = TABS.indexOf(r.tab), tabSwitch = !route.edit && !route.boulder && !r.edit && !r.boulder && from !== to;
   route = r; render(); $('#view').scrollTop = 0;
@@ -916,8 +916,8 @@ $$('#tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
 $('#meBtn').onclick = chooseMe;
 $('#setBtn').onclick = () => go({ tab: 'settings' });
 // Zurück: nutzt den Browser-Verlauf, wenn die App selbst einen Eintrag angelegt hat, sonst direkt zur Liste
-function back() { if (history.state && history.state.w) history.back(); else go({ tab: 'boulders' }); }
-window.addEventListener('popstate', () => { if (route.boulder || route.edit) go({ tab: 'boulders' }); });
+function back() { if (history.state && history.state.w) history.back(); else go(route.back || { tab: 'boulders' }); }
+window.addEventListener('popstate', () => { if (route.boulder || route.edit) go(route.back || { tab: 'boulders' }); });
 
 let updateReady = false;
 function render() {
@@ -939,6 +939,7 @@ function render() {
   if (!W.img) return renderOnboarding(v);
   if (route.edit) return renderEditor(v);
   if (route.boulder) return renderDetail(v);
+  if (route.tab === 'sends') return renderSends(v);
   if (route.tab === 'board') return renderBoard(v);
   if (route.tab === 'crew') return renderCrew(v);
   if (route.tab === 'settings') return renderSettings(v);
@@ -1418,6 +1419,7 @@ function renderBoard(v) {
       : '<div class="empty"><h3>Noch niemand da</h3><p>Leg in der Crew Personen an.</p></div>'}</div>
     <div class="ptsinfo">${Object.values(GRADES).map(g => `<span>${g.label} = ${g.pts} ${g.pts === 1 ? 'Punkt' : 'Punkte'}</span>`).join('<span>·</span>')}<span>·</span><span>Flash = +${FLASH_BONUS}</span></div>`;
   $$('.chips [data-p]', v).forEach(b => b.onclick = () => { if (period === b.dataset.p) return; buzz(); switchBoard(v, b.dataset.p); });
+  $$('.rank[data-u], .pod[data-u]', v).forEach(el => el.onclick = () => go({ tab: 'sends', user: el.dataset.u }));
 }
 // Zeitraum wechseln: Zeilen gleiten an ihren neuen Platz, Punkte zählen hoch/runter, Podest wächst nach
 function switchBoard(v, p) {
@@ -1445,6 +1447,47 @@ function switchBoard(v, p) {
     $$('.av, b, span', el).forEach(x => x.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: ease, delay: 80 + i * 40, fill: 'backwards' }));
   });
   $('.list-head p', v)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250 });
+}
+
+// ---------- Sends ----------
+const ptsOf = s => { const b = boulder(s.boulderId); return b ? GRADES[b.grade].pts + (s.flash ? FLASH_BONUS : 0) : 0; };
+function renderSends(v) {
+  const uid_ = user(route.user) ? route.user : user(S.me) ? S.me : S.users[0]?.id, u = user(uid_), mine = uid_ === S.me;
+  if (!u) { v.innerHTML = '<div class="list-head"><div><h2>Sends</h2></div></div><div class="empty"><h3>Noch niemand da</h3><p>Leg in der Crew Personen an.</p></div>'; return; }
+  const list = S.sends.filter(s => s.userId === uid_ && boulder(s.boulderId)).sort((a, b) => b.date - a.date);
+  const c = { warmup: 0, solid: 0, project: 0 }; let pts = 0, fl = 0;
+  list.forEach(s => { c[boulder(s.boulderId).grade]++; pts += ptsOf(s); if (s.flash) fl++; });
+  const live = S.boulders.filter(b => !b.retired), done = live.filter(b => sendOf(uid_, b.id));
+  const byG = g => [live.filter(b => b.grade === g).length, done.filter(b => b.grade === g).length];
+  const pct = live.length ? Math.round(done.length / live.length * 100) : 0;
+  // nach Monat gruppiert, neueste zuerst
+  const groups = []; let last = '';
+  list.forEach(s => { const m = new Date(s.date).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }); if (m !== last) groups.push({ m, items: [] }), last = m; groups.at(-1).items.push(s); });
+  v.innerHTML = `
+    <div class="list-head"><div><h2>${mine ? 'Meine Sends' : 'Sends'}</h2><p>${mine ? 'Alles, was du schon geschafft hast' : `Alles, was ${esc(u.name)} schon geschafft hat`}</p></div></div>
+    ${S.users.length > 1 ? `<div class="whos">${S.users.map(x => `<button class="who ${x.id === uid_ ? 'on' : ''}" data-who="${x.id}" aria-label="${esc(x.name)}">${avatar(x, 40)}<span>${esc(x.id === S.me ? 'Ich' : x.name)}</span></button>`).join('')}</div>` : ''}
+    <div class="sstats">
+      <div><b>${pts}</b><span>Punkte</span></div>
+      <div><b>${list.length}</b><span>${list.length === 1 ? 'Send' : 'Sends'}</span></div>
+      <div><b>${fl}</b><span>${fl === 1 ? 'Flash' : 'Flashes'}</span></div>
+    </div>
+    ${live.length ? `<div class="sprog">
+      <div class="sp-top"><b>Aktuelle Wand</b><span>${done.length} von ${live.length} · ${pct} %</span></div>
+      <div class="sp-bar">${Object.keys(GRADES).map(g => { const [n, d] = byG(g); return n ? `<i class="g-${g}" style="flex:${n}"><em style="width:${d / n * 100}%"></em></i>` : ''; }).join('')}</div>
+      <div class="sp-leg">${Object.keys(GRADES).map(g => { const [n, d] = byG(g); return n ? `<span class="g-${g}">${GRADES[g].label} ${d}/${n}</span>` : ''; }).join('')}</div>
+    </div>` : ''}
+    ${groups.length ? groups.map(gr => `<h4 class="smonth">${gr.m}</h4><div class="slist">${gr.items.map(s => {
+      const b = boulder(s.boulderId), g = GRADES[b.grade];
+      return `<button class="srow" data-sb="${b.id}">
+        <span class="th" style="background-image:url(${b.thumb})"></span>
+        <span class="si"><b>${esc(b.name)}</b><span><span class="grade g-${b.grade}">${g.label}</span><span class="pp">+${ptsOf(s)} P</span>${b.retired ? '<span class="gone">Abgebaut</span>' : ''}</span></span>
+        ${stampHtml(s.date, b.grade, 'sm', s.flash)}
+      </button>`;
+    }).join('')}</div>`).join('')
+    : `<div class="empty"><h3>Noch keine Sends</h3><p>${mine ? 'Such dir an der Wand einen Boulder aus. Wenn du ihn geschafft hast, tipp auf „Geschafft“.' : `${esc(u.name)} hat noch nichts geschafft.`}</p></div>`}`;
+  $$('[data-who]', v).forEach(b => b.onclick = () => { if (b.dataset.who !== uid_) go({ tab: 'sends', user: b.dataset.who }); });
+  $$('[data-sb]', v).forEach(b => b.onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', boulder: b.dataset.sb, back: { tab: 'sends', user: uid_ } }); });
+  $('.who.on', v)?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
 // ---------- Crew ----------
