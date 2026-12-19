@@ -324,8 +324,4 @@ body.full #tabs{display:none}
 .topr{min-width:0}
 .me{min-width:0;max-width:min(52vw,240px)}
 .me>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Kopfzeile fest oben: iOS blendet dann nichts aus, sondern übernimmt ihre Farbe für die Statusleiste */
-#top{position:fixed;top:0;left:0;right:0;z-index:15;height:calc(64px + var(--safe-t));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,var(--safe-r))}
-#app{padding-top:calc(64px + var(--safe-t));grid-template-rows:1fr}
-body.full #app{padding-top:0}
 .seg.feel button{place-items:center;align-content:center;text-align:center;line-height:1.2}
