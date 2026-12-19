@@ -860,7 +860,7 @@ function renderMe() {
 }
 
 // ---------- Navigation ----------
-let route = { tab: 'boulders' }, filter = { grade: 'all', open: false, retired: false };
+let route = { tab: 'boulders' }, filter = { grade: 'all', open: false, fresh: false, retired: false };
 let active = null; // aktive WallView
 const TABS = ['boulders', 'board', 'crew'];
 function go(r) {
@@ -1008,11 +1008,13 @@ function renderList(v) {
   let list = S.boulders.filter(b => !b.retired === !filter.retired).sort((a, b) => (b.retired || b.created) - (a.retired || a.created));
   if (filter.grade !== 'all') list = list.filter(b => b.grade === filter.grade);
   if (filter.open && me) list = list.filter(b => !sendOf(me, b.id));
+  if (filter.fresh) list = list.filter(isNew);
   const nNew = S.boulders.filter(isNew).length;
   v.innerHTML = `
     <div class="list-head"><div><h2>Boulder</h2><p>${nLive} an der Wand${nNew ? ` · <b class="newcount">${nNew} neu</b>` : ''}${nGone ? ` · ${nGone} abgebaut` : ''}</p></div></div>
     <div class="chips">
       ${[['all', 'Alle'], ...Object.entries(GRADES).map(([k, g]) => [k, g.label])].map(([k, l]) => `<button class="chip ${filter.grade === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}
+      <button class="chip ${filter.fresh ? 'on' : ''}" data-fresh>Neu${nNew ? ` · ${nNew}` : ''}</button>
       <button class="chip ${filter.open ? 'on' : ''}" data-open>Noch offen</button>
       ${nGone ? `<button class="chip ${filter.retired ? 'on' : ''}" data-ret>Abgebaut</button>` : ''}
     </div>
@@ -1027,10 +1029,11 @@ function renderList(v) {
           <span>${n} ${n === 1 ? 'Send' : 'Sends'}</span>${setter ? `<span style="margin-left:auto;display:flex;align-items:center;gap:6px">${avatar(setter, 22)}${esc(setter.name)}</span>` : ''}</span></span>
       </button>`;
     }).join('')}</div>`
-    : `<div class="empty"><h3>${nLive || filter.retired ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${nLive || filter.retired ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
+    : `<div class="empty"><h3>${filter.fresh && !nNew ? 'Nichts Neues' : nLive || filter.retired ? 'Nichts gefunden' : 'Noch keine Boulder'}</h3><p>${filter.fresh && !nNew ? 'Du hast alle Boulder schon angeschaut.' : nLive || filter.retired ? 'Ändere den Filter.' : 'Schraub den ersten: Griffe auf dem Foto antippen und fertig.'}</p></div>`}
     <button class="fab" id="new" aria-label="Neuer Boulder"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
   $$('[data-g]', v).forEach(b => b.onclick = () => { filter.grade = b.dataset.g; render(); });
   $('[data-open]', v).onclick = () => { filter.open = !filter.open; render(); };
+  $('[data-fresh]', v).onclick = () => { filter.fresh = !filter.fresh; render(); };
   $('[data-ret]', v)?.addEventListener('click', () => { filter.retired = !filter.retired; render(); });
   $$('[data-b]', v).forEach(b => b.onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', boulder: b.dataset.b }); });
   $('#new', v).onclick = () => { history.pushState({ w: 1 }, ''); go({ tab: 'boulders', edit: 'new' }); };
