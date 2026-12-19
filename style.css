@@ -27,7 +27,7 @@ body.full #view{padding:0;overflow:hidden}
 /* avatars */
 .av{--s:36px;width:var(--s);height:var(--s);border-radius:50%;display:inline-grid;place-items:center;flex:none;font-weight:800;font-size:calc(var(--s)*.42);color:#111;overflow:hidden;background:#888}
 .av img{width:100%;height:100%;object-fit:cover}
-.av.ico .avi{width:62%;height:62%;fill:none;stroke:#111;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.av.ico .avi{width:86%;height:86%}
 .avi .f{fill:#111;stroke:none}
 .avi .d{stroke-width:2.6}
 
@@ -173,11 +173,10 @@ dialog::backdrop{background:#000a}
 .swatches{display:flex;flex-wrap:wrap;gap:8px}
 .swatches button{width:38px;height:38px;border-radius:50%;border:3px solid transparent}
 .swatches button.on{border-color:var(--ink)}
-.icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:6px}
-.icons button{height:48px;border-radius:12px;background:var(--bg);font-weight:800;font-size:16px;color:var(--mute);display:grid;place-items:center}
-.icons .avi{width:28px;height:28px;fill:none;stroke:var(--ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.icons .avi .f{fill:var(--ink)}
-.icons button.on{outline:2px solid var(--accent-hi);background:var(--panel2)}
+.icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px}
+.icons button{height:56px;width:56px;border-radius:50%;justify-self:center;background:var(--c,var(--panel2));font-weight:800;font-size:16px;color:var(--mute);display:grid;place-items:center}
+.icons .avi{width:46px;height:46px}
+.icons button.on{outline:3px solid var(--ink);outline-offset:2px}
 .avprev{display:flex;align-items:center;gap:14px}
 
 #toast{position:fixed;left:50%;top:calc(70px + var(--safe-t));transform:translate(-50%,-20px);background:var(--ink);color:var(--bg);font-weight:700;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:.25s;z-index:50;max-width:calc(100vw - 32px)}
@@ -286,3 +285,7 @@ body.full #tabs{display:none}
 .bstamp-av .ws-in{width:68px;height:68px}
 .bstamp-av .ws-in b{font-size:10px;bottom:-9px}
 .bstamp-av small{font-size:10px;font-weight:700;opacity:1;color:var(--c);line-height:1}
+.icons button[data-e=""]{color:#111}
+.cpick{position:relative;width:38px;height:38px;border-radius:50%;border:3px solid transparent;background:conic-gradient(#ff6b6b,#ffd166,#8fd36b,#7fd6c2,#7cc4ff,#b49bff,#ff8fb8,#ff6b6b);overflow:hidden;cursor:pointer}
+.cpick.on{border-color:var(--ink);background:var(--c)}
+.cpick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
