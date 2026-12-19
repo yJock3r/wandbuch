@@ -609,7 +609,7 @@ class WallView {
     this.c = canvas; this.ctx = canvas.getContext('2d');
     this.edit = !!opts.edit; this.gray = opts.gray ?? true;
     this.holds = opts.holds || []; this.sel = -1; this.lasso = null; this.lassoType = 'hand';
-    this.cover = !!opts.cover; this.onDraw = opts.onDraw || null; this.insets = opts.insets || (() => ({ top: 0, bottom: 0 })); this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
+    this.cover = !!opts.cover; this.keep = opts.view || null; this.onDraw = opts.onDraw || null; this.insets = opts.insets || (() => ({ top: 0, bottom: 0 })); this.drawMode = false; this.onTap = opts.onTap || (() => {}); this.onLasso = opts.onLasso || (() => {});
     this.k = 1; this.ox = 0; this.oy = 0; this.fitted = false;
     this.ptrs = new Map(); this.g = null; this.pinch = null;
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
@@ -626,6 +626,10 @@ class WallView {
     const r = this.c.getBoundingClientRect(); if (!r.width || !r.height) return;
     this.cw = r.width; this.ch = r.height; this.dpr = window.devicePixelRatio || 1;
     this.c.width = Math.round(r.width * this.dpr); this.c.height = Math.round(r.height * this.dpr);
+    if (!this.fitted && this.keep) { // gleicher Boulder neu gezeichnet: Zoom und Ausschnitt behalten
+      Object.assign(this, { k: clamp(this.keep.k, this.base, this.base * 10), ox: this.keep.ox, oy: this.keep.oy, fitted: true }); this.keep = null;
+      this.clampPan(); this.draw(); return;
+    }
     if (!this.fitted || (!this.cover && this.k <= this.base * 1.001)) this.fit(); else { this.clampPan(); this.draw(); }
   }
   fit() {
@@ -866,6 +870,13 @@ function renderMe() {
 // ---------- Navigation ----------
 let route = { tab: 'boulders' }, filter = { grade: 'all', open: false, fresh: false, retired: false };
 let active = null; // aktive WallView
+let keepView = null; // Zoom/Ausschnitt beim Neuzeichnen desselben Boulders
+// Finger auf dem Bildschirm? Dann nicht neu zeichnen (Sync wartet bis zum Loslassen)
+const touching = new Set();
+addEventListener('pointerdown', e => touching.add(e.pointerId), true);
+const release = e => { touching.delete(e.pointerId); if (!touching.size && SY.renderLater && !route.edit && !dlg.open) setTimeout(() => { if (!touching.size && SY.renderLater) render(); }, 50); };
+addEventListener('pointerup', release, true); addEventListener('pointercancel', release, true);
+dlg.addEventListener('close', () => setTimeout(() => { if (SY.renderLater && !dlg.open && !route.edit && !touching.size) render(); }, 0));
 const TABS = ['boulders', 'board', 'crew'];
 function go(r) {
   const from = TABS.indexOf(route.tab), to = TABS.indexOf(r.tab), tabSwitch = !route.edit && !route.boulder && !r.edit && !r.boulder && from !== to;
@@ -887,6 +898,7 @@ function render() {
   if (updateReady && !route.edit) return location.reload();
   SY.renderLater = false;
   applyTheme();
+  keepView = active?.boulderId && active.boulderId === route.boulder && !route.edit && active.fitted ? { k: active.k, ox: active.ox, oy: active.oy } : null;
   active?.destroy(); active = null;
   if (!route.edit) SAM.queue = SAM.queue.filter(j => j.urgent);
   document.body.classList.toggle('full', !!(route.edit || route.boulder));
@@ -1075,7 +1087,8 @@ function renderDetail(v) {
   const fresh = mine && justSent === b.id ? mine.id : null; justSent = null;
   const insets = () => ({ top: $('.btop', v)?.offsetHeight || 0, bottom: $('.bbar', v)?.offsetHeight || 0 });
   let wallStamps = null;
-  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets, onDraw: () => wallStamps?.update() });
+  active = new WallView($('#wc', v), { holds: b.holds, gray: true, cover: true, insets, view: keepView, onDraw: () => wallStamps?.update() });
+  active.boulderId = b.id;
   wallStamps = mountWallStamps($('#ws', v), active, b, insets, fresh);
   $('#back', v).onclick = back;
   $('#edit', v).onclick = () => go({ tab: 'boulders', edit: b.id });
@@ -1641,7 +1654,7 @@ function syncNow() {
       SY.last = Date.now(); SY.err = '';
     } catch (e) { SY.detail = String(e.message || e); SY.err = navigator.onLine === false ? 'Offline – wird nachgeholt' : 'Keine Verbindung zum Server'; }
     SY.busy = null;
-    if (changed) { renderMe(); if (route.edit || dlg.open) SY.renderLater = true; else render(); if (W.img && !S.me && S.users.length && !dlg.open) chooseMe(); }
+    if (changed) { renderMe(); if (route.edit || dlg.open || touching.size) SY.renderLater = true; else render(); if (W.img && !S.me && S.users.length && !dlg.open) chooseMe(); }
     syncStatus();
   })();
   return SY.busy;
