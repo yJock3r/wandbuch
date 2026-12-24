@@ -1056,6 +1056,8 @@ function renderList(v) {
   if (filter.grade !== 'all') list = list.filter(b => b.grade === filter.grade);
   if (filter.open && me) list = list.filter(b => !sendOf(me, b.id));
   if (filter.fresh) list = list.filter(isNew);
+  // eigene Sends ans Ende, sonst bleibt die Reihenfolge (neueste zuerst)
+  if (me) list = [...list.filter(b => !sendOf(me, b.id)), ...list.filter(b => sendOf(me, b.id))];
   const nNew = S.boulders.filter(isNew).length;
   v.innerHTML = `
     <div class="list-head"><div><h2>Boulder</h2><p>${nLive} an der Wand${nNew ? ` · <b class="newcount">${nNew} neu</b>` : ''}${nGone ? ` · ${nGone} abgebaut` : ''}</p></div></div>
